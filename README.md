@@ -114,13 +114,16 @@ curl -fsSL https://raw.githubusercontent.com/maks-gargamel/code-reviewer/main/in
 ```powershell
 # Установка последнего релиза в %LOCALAPPDATA%\Programs\code-reviewer
 irm https://raw.githubusercontent.com/maks-gargamel/code-reviewer/main/install.ps1 | iex
+
+# Удаление установленных файлов
+$env:CR_UNINSTALL=1; irm https://raw.githubusercontent.com/maks-gargamel/code-reviewer/main/install.ps1 | iex
 ```
 
-Поддерживаемые параметры `install.ps1`:
-- `-Version <tag>` — тег релиза (по умолчанию `latest`);
-- `-InstallDir <path>` — каталог установки (по умолчанию `$env:LOCALAPPDATA\Programs\code-reviewer`);
-- `-LocalBinary <path>` — путь к локальному `.exe` вместо скачивания;
-- `-Uninstall` — удалить `code-reviewer.exe` и `cr.cmd`.
+Параметры задаются через переменные окружения перед запуском:
+- `$env:CR_VERSION` — тег релиза (по умолчанию `latest`);
+- `$env:CR_INSTALL_DIR` — каталог установки (по умолчанию `$env:LOCALAPPDATA\Programs\code-reviewer`);
+- `$env:CR_LOCAL_BINARY` — путь к локальному `.exe` вместо скачивания;
+- `$env:CR_UNINSTALL=1` — удалить `code-reviewer.exe` и `cr.cmd`.
 
 ### 2. Локальная сборка бинарника из исходников
 
