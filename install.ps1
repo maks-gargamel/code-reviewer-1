@@ -1,4 +1,4 @@
-﻿# Установка:  irm https://raw.githubusercontent.com/maks-gargamel/code-reviewer-1/main/install.ps1 | iex
+# Установка:  irm https://raw.githubusercontent.com/maks-gargamel/code-reviewer-1/main/install.ps1 | iex
 # Параметры через переменные окружения (задать перед запуском):
 #   $env:CR_VERSION      - версия (по умолчанию latest)
 #   $env:CR_INSTALL_DIR  - папка установки
@@ -6,16 +6,58 @@
 #   $env:CR_UNINSTALL=1  - удалить
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+
+try {
+    [Net.ServicePointManager]::SecurityProtocol = (
+        [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    )
+} catch {}
 
 $Version     = if ($env:CR_VERSION)      { $env:CR_VERSION }      else { "latest" }
 $InstallDir  = if ($env:CR_INSTALL_DIR)  { $env:CR_INSTALL_DIR }  else { "$env:LOCALAPPDATA\Programs\code-reviewer" }
 $LocalBinary = if ($env:CR_LOCAL_BINARY) { $env:CR_LOCAL_BINARY } else { "" }
-$Uninstall   = [bool]$env:CR_UNINSTALL
+$Uninstall   = ($env:CR_UNINSTALL -match "^(?i:1|true|yes)$")
 
 $Repo      = "maks-gargamel/code-reviewer-1"
 $Asset     = "code-reviewer-windows-x86_64.exe"
 $TargetExe = Join-Path $InstallDir "code-reviewer.exe"
 $AliasCmd  = Join-Path $InstallDir "cr.cmd"
+
+function Download-ReleaseFile {
+    param(
+        [Parameter(Mandatory = $true)][string]$Uri,
+        [Parameter(Mandatory = $true)][string]$OutFile
+    )
+
+    $lastErr = $null
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            if (Test-Path $OutFile) { Remove-Item -Force $OutFile }
+            Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $OutFile
+            return
+        } catch {
+            $lastErr = $_
+            if (Test-Path $OutFile) { Remove-Item -Force $OutFile -ErrorAction SilentlyContinue }
+            if ($attempt -lt 3) {
+                Start-Sleep -Seconds (2 * $attempt)
+            }
+        }
+    }
+
+    $curlCmd = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($curlCmd) {
+        if (Test-Path $OutFile) { Remove-Item -Force $OutFile }
+        & $curlCmd.Source -fsSL --retry 3 --retry-delay 2 -o $OutFile $Uri
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $OutFile)) {
+            return
+        }
+    }
+
+    if (Test-Path $OutFile) { Remove-Item -Force $OutFile -ErrorAction SilentlyContinue }
+    $msg = if ($lastErr) { $lastErr.Exception.Message } else { "неизвестная ошибка" }
+    throw "Не удалось скачать $Uri ($msg). Проверьте релизы: https://github.com/$Repo/releases или установите локальный exe через `$env:CR_LOCAL_BINARY"
+}
 
 if ($Uninstall) {
     foreach ($file in @($TargetExe, $AliasCmd)) {
@@ -45,19 +87,20 @@ else {
         $TempSum = "$TempExe.sha256"
 
         Write-Host "Скачивание $Asset ($Version)..."
-        Invoke-WebRequest -Uri $BaseUrl -OutFile $TempExe
+        Download-ReleaseFile -Uri $BaseUrl -OutFile $TempExe
 
         try {
-            Invoke-WebRequest -Uri "$BaseUrl.sha256" -OutFile $TempSum
+            Download-ReleaseFile -Uri "$BaseUrl.sha256" -OutFile $TempSum
             $Expected = ((Get-Content $TempSum -Raw).Trim().Split()[0]).ToLowerInvariant()
             $Actual   = (Get-FileHash -Path $TempExe -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($Expected -and ($Actual -ne $Expected)) {
+                Remove-Item -Force $TempExe -ErrorAction SilentlyContinue
                 throw "Не совпала контрольная сумма SHA-256!"
             }
         } catch {
             if ($_.Exception.Message -like "*SHA-256*") { throw }
         } finally {
-            if (Test-Path $TempSum) { Remove-Item -Force $TempSum }
+            if (Test-Path $TempSum) { Remove-Item -Force $TempSum -ErrorAction SilentlyContinue }
         }
 
         Move-Item -Force $TempExe $TargetExe

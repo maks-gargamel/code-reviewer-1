@@ -94,11 +94,15 @@ flowchart LR
 
 #### Linux / macOS (`install.sh`)
 
-```bash
-# Установка последнего релиза в /usr/local/bin
-curl -fsSL https://raw.githubusercontent.com/maks-gargamel/code-reviewer-1/main/install.sh | sh
+Установка последнего релиза в `/usr/local/bin`:
 
-# Удаление установленных бинарников
+```bash
+curl -fsSL https://raw.githubusercontent.com/maks-gargamel/code-reviewer-1/main/install.sh | sh
+```
+
+Удаление установленных бинарников:
+
+```bash
 curl -fsSL https://raw.githubusercontent.com/maks-gargamel/code-reviewer-1/main/install.sh | sh -s -- --uninstall
 ```
 
@@ -111,11 +115,15 @@ curl -fsSL https://raw.githubusercontent.com/maks-gargamel/code-reviewer-1/main/
 
 #### Windows (`install.ps1`, PowerShell)
 
-```powershell
-# Установка последнего релиза в %LOCALAPPDATA%\Programs\code-reviewer
-irm https://raw.githubusercontent.com/maks-gargamel/code-reviewer-1/main/install.ps1 | iex
+Установка последнего релиза в `%LOCALAPPDATA%\Programs\code-reviewer`:
 
-# Удаление установленных файлов
+```powershell
+irm https://raw.githubusercontent.com/maks-gargamel/code-reviewer-1/main/install.ps1 | iex
+```
+
+Удаление установленных файлов:
+
+```powershell
 $env:CR_UNINSTALL=1; irm https://raw.githubusercontent.com/maks-gargamel/code-reviewer-1/main/install.ps1 | iex
 ```
 

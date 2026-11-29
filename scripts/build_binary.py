@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import os
 import subprocess
 import sys
@@ -61,6 +62,8 @@ def build_binary(
         "tree_sitter",
         "--collect-all",
         "tree_sitter_language_pack",
+        "--python-option",
+        "X utf8",
         str(entry),
     ]
     subprocess.run(cmd, cwd=ROOT, check=True)
@@ -86,6 +89,11 @@ def build_binary(
 
 
 def main() -> None:
+    if sys.platform == "win32":
+        for stream in (sys.stdout, sys.stderr):
+            if isinstance(stream, io.TextIOWrapper):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+
     parser = argparse.ArgumentParser(description="Сборка автономного бинарника code-reviewer")
     parser.add_argument(
         "--output-name",

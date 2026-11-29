@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+import sys
 from typing import Annotated
 
 import typer
@@ -69,8 +71,17 @@ app.add_typer(config_app, name="config")
 app.add_typer(keys_app, name="keys")
 
 
+def _ensure_utf8_stdio() -> None:
+    if sys.platform != "win32":
+        return
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def run() -> None:
     """Точка входа для консольных скриптов `code-reviewer` и `cr`."""
+    _ensure_utf8_stdio()
     try:
         app()
     except AppError as exc:
