@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPO="maks-gargamel/code-reviewer"
+REPO="maks-gargamel/code-reviewer-1"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 VERSION="${VERSION:-latest}"
 LOCAL_BINARY=""

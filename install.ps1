@@ -1,4 +1,4 @@
-﻿# Установка:  irm https://raw.githubusercontent.com/maks-gargamel/code-reviewer/main/install.ps1 | iex
+﻿# Установка:  irm https://raw.githubusercontent.com/maks-gargamel/code-reviewer-1/main/install.ps1 | iex
 # Параметры через переменные окружения (задать перед запуском):
 #   $env:CR_VERSION      - версия (по умолчанию latest)
 #   $env:CR_INSTALL_DIR  - папка установки
@@ -12,7 +12,7 @@ $InstallDir  = if ($env:CR_INSTALL_DIR)  { $env:CR_INSTALL_DIR }  else { "$env:L
 $LocalBinary = if ($env:CR_LOCAL_BINARY) { $env:CR_LOCAL_BINARY } else { "" }
 $Uninstall   = [bool]$env:CR_UNINSTALL
 
-$Repo      = "maks-gargamel/code-reviewer"
+$Repo      = "maks-gargamel/code-reviewer-1"
 $Asset     = "code-reviewer-windows-x86_64.exe"
 $TargetExe = Join-Path $InstallDir "code-reviewer.exe"
 $AliasCmd  = Join-Path $InstallDir "cr.cmd"
