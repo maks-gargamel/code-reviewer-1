@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import tempfile
 import time
 from collections.abc import Callable
@@ -109,6 +111,7 @@ class CaseResult:
 class EvalReport:
     cases: list[CaseResult] = field(default_factory=list)
     tolerance: int = DEFAULT_TOLERANCE
+    dataset_version: str = ""
 
     @property
     def totals(self) -> tuple[int, int, int]:
@@ -116,6 +119,10 @@ class EvalReport:
         false_negatives = sum(case.false_negatives for case in self.cases)
         false_positives = sum(case.false_positives for case in self.cases)
         return matched, false_negatives, false_positives
+
+    @property
+    def incomplete_cases(self) -> int:
+        return sum(1 for case in self.cases if bool(case.error))
 
     @property
     def precision(self) -> float:
@@ -137,6 +144,16 @@ class EvalReport:
         return 2 * precision * recall / (precision + recall) if precision + recall else 0.0
 
     @property
+    def recall_ci95(self) -> tuple[float, float]:
+        matched, false_negatives, _ = self.totals
+        return wilson_interval(matched, matched + false_negatives)
+
+    @property
+    def precision_ci95(self) -> tuple[float, float]:
+        matched, _, false_positives = self.totals
+        return wilson_interval(matched, matched + false_positives)
+
+    @property
     def requests(self) -> int:
         return sum(case.requests for case in self.cases)
 
@@ -146,18 +163,58 @@ class EvalReport:
 
     def to_dict(self) -> dict[str, Any]:
         matched, false_negatives, false_positives = self.totals
+        r_lo, r_hi = self.recall_ci95
+        p_lo, p_hi = self.precision_ci95
         return {
+            "dataset_version": self.dataset_version,
             "tolerance": self.tolerance,
+            "total_cases": len(self.cases),
+            "incomplete_cases": self.incomplete_cases,
             "matched": matched,
             "false_negatives": false_negatives,
             "false_positives": false_positives,
             "precision": round(self.precision, 4),
             "recall": round(self.recall, 4),
             "f1": round(self.f1, 4),
+            "precision_ci95": [round(p_lo, 4), round(p_hi, 4)],
+            "recall_ci95": [round(r_lo, 4), round(r_hi, 4)],
             "requests": self.requests,
             "cached": self.cached,
             "cases": [case.to_dict() for case in self.cases],
         }
+
+
+def wilson_interval(
+    successes: int,
+    total: int,
+    *,
+    z: float = 1.959963984540054,
+) -> tuple[float, float]:
+    """Рассчитать 95% доверительный интервал Уилсона для доли."""
+    if total <= 0:
+        return 0.0, 0.0
+    p = max(0.0, min(1.0, successes / total))
+    z2 = z * z
+    denom = 1.0 + z2 / total
+    center = (p + z2 / (2.0 * total)) / denom
+    margin = (z / denom) * math.sqrt((p * (1.0 - p) + z2 / (4.0 * total)) / total)
+    return max(0.0, center - margin), min(1.0, center + margin)
+
+
+def compute_dataset_version(cases: list[Case]) -> str:
+    """Сформировать детерминированную версию набора eval-кейсов по именам и разметке."""
+    if not cases:
+        return "v1-0"
+    payload = [
+        {
+            "name": case.name,
+            "expected": [item.to_dict() for item in case.expected],
+        }
+        for case in sorted(cases, key=lambda item: item.name)
+    ]
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    digest = hashlib.sha256(raw).hexdigest()[:8]
+    return f"v1-{len(cases)}-{digest}"
 
 
 def load_cases(directory: Path) -> list[Case]:
@@ -281,6 +338,7 @@ def run_case(
             )
         except Exception as exc:  # noqa: BLE001 - ошибка одного кейса не роняет весь прогон
             result.error = f"{type(exc).__name__}: {exc}"
+            result.missed = list(case.expected)
             result.duration = time.perf_counter() - started
             return result
 
@@ -310,7 +368,10 @@ def run_eval(
     progress: ProgressCallback | None = None,
 ) -> EvalReport:
     selected = cases[:max_cases] if max_cases else cases
-    report = EvalReport(tolerance=tolerance)
+    report = EvalReport(
+        tolerance=tolerance,
+        dataset_version=compute_dataset_version(selected),
+    )
     has_git = git.is_git_available()
     for index, case in enumerate(selected, start=1):
         if progress is not None:

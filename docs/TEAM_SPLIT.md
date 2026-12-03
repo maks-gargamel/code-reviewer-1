@@ -13,7 +13,7 @@
 | **Ключевая задача** | Локальная индексация репозитория без LLM: парсинг кода, граф зависимостей, Git diff и хуки, упаковка | Взаимодействие с LLM, конвейер AI-ревью, фильтрация находок, eval-стенд и весь вывод | Сборка CLI (`app.py`), интеграционные тесты и общая документация |
 | **Слои и папки в `src/`** | `core/`, `vcs/`, `indexing/` (кроме `summarize.py`), `cli/common.py`, `cli/init_cmd.py`, `cli/map_cmd.py` | `llm/`, `indexing/summarize.py`, `review/`, `render/`, `workflows/`, `cli/check_cmd.py`, `cli/keys_cmd.py`, `cli/eval_cmd.py`, `cli/ops_cmd.py` | `cli/__init__.py`, `cli/app.py` (частично `cli/ops_cmd.py` для `install-hook`) |
 | **Команды CLI** | `init`, `status`, `map` (`stats`, `deps`, `cycles`, `files`, `outline`, `search`, `rebuild`) | `check`, `mark-reviewed`, `keys`, `eval`, `demo`, `config`, `history`, `cache`, `doctor` | `install-hook` (CLI-обёртка у Маши в `ops_cmd.py`, логика в `vcs/hooks.py` у Максима) |
-| **Тесты и данные** | 10 файлов тестов (`tests/conftest.py` + 9 unit-тестов) | 12 файлов тестов + 22 кейса в `evals/` | 2 интеграционных теста (`test_cli.py`, `test_git_integration.py`) |
+| **Тесты и данные** | 10 файлов тестов (`tests/conftest.py` + 9 unit-тестов) | 12 файлов тестов + `tests/fixtures/secrets_corpus.json` + пилотный набор `evals/` (19 кейсов MVP) | 2 интеграционных теста (`test_cli.py`, `test_git_integration.py`) |
 | **Сборка и окружение** | `pyproject.toml`, `uv.lock`, `.python-version`, `.gitignore`, `LICENSE`, `scripts/*`, `install.*`, `.github/workflows/*` | — | Общая документация (`README.md`, `SPEC.md`, `ARCHITECTURE.md`, `STATUS.md`, `GEMINI.md`, `docs/CLI.md`) |
 
 ---
@@ -32,6 +32,7 @@
 | `src/code_reviewer/__init__.py` | Версия и метаданные пакета |
 | `src/code_reviewer/__main__.py` | Точка входа `python -m code_reviewer` |
 | `scripts/build_binary.py` | Скрипт сборки standalone-бинарника через PyInstaller |
+| `scripts/benchmark_nfr.py` | Воспроизводимые замеры производительности по НФТ-2 и НФТ-3 |
 | `scripts/pyinstaller_entry.py` | Входная точка для PyInstaller-сборки |
 | `install.sh` | Скрипт установки под Linux / macOS |
 | `install.ps1` | Скрипт установки под Windows (PowerShell) |
@@ -74,7 +75,7 @@
 | `src/code_reviewer/indexing/parsers/base.py` | Базовый протокол/интерфейс парсера |
 | `src/code_reviewer/indexing/parsers/python_ast.py` | Tier A парсер Python на stdlib `ast` (символы, сигнатуры, docstrings, импорты, исключение `if TYPE_CHECKING:`) |
 | `src/code_reviewer/indexing/parsers/treesitter.py` | Интеграция `tree-sitter` и `tree-sitter-language-pack` с соблюдением офлайн-флага `map.fetch_grammars` |
-| `src/code_reviewer/indexing/parsers/ts_ast.py` | Извлечение символов, сигнатур и импортов для 16 языков Tier B (JS/TS/TSX, Go, Rust, Java, Kotlin, C/C++, C#, Ruby, PHP, Swift, Lua, Dart, Scala) |
+| `src/code_reviewer/indexing/parsers/ts_ast.py` | Извлечение символов, сигнатур и импортов для Tier B MVP (`javascript`, `typescript`, `tsx`) |
 | `src/code_reviewer/indexing/parsers/plain.py` | Tier D `PlainAdapter` для остальных текстовых файлов и деградации при отсутствии грамматики |
 
 ### 2.5. Команды CLI Максима (3 файла)
@@ -128,11 +129,11 @@
 | `src/code_reviewer/review/chunking.py` | Разбиение diff на чанки по связным компонентам графа зависимостей с лимитами `max_files` / `max_chunks` и фиксацией `omitted` |
 | `src/code_reviewer/review/context.py` | Сбор релевантного контекста вокруг изменений из `RepoMap` |
 | `src/code_reviewer/review/prompt.py` | Формирование `system`/`user` промптов с учётом `strictness`, языка отчёта и `omitted` |
-| `src/code_reviewer/review/findings.py` | Разбор JSON-ответа модели, расчёт стабильного ID `sha256(f"{file}:{line}:{message}")[:8]`, `filter_to_paths` |
+| `src/code_reviewer/review/findings.py` | Разбор JSON-ответа модели, расчёт стабильного ID `sha256(f"{file}:{line}:{message}")[:8]`, двухуровневая пост-валидация (`filter_to_paths` и `validate_evidence`) |
 | `src/code_reviewer/review/ignore.py` | Фильтрация находок по `.code-reviewerignore` и inline-директивам по полному тексту файла |
-| `src/code_reviewer/review/history.py` | Запись запусков в `history.jsonl`, работа с `baseline` и `last-review.json` |
+| `src/code_reviewer/review/history.py` | Запись запусков в `history.jsonl` (включая `rejected`), работа с `baseline` и `last-review.json` |
 | `src/code_reviewer/review/scan.py` | Режим `--all`: сканирование всей карты репозитория с `-p/--path`, `--no-tests` и защитой квоты |
-| `src/code_reviewer/review/pipeline.py` | Главный оркестратор Прохода 2: секреты → чанки → контекст → LLM/кэш → строгий порядок фильтрации (`filter_to_paths` → `ignore` → `baseline`) |
+| `src/code_reviewer/review/pipeline.py` | Главный оркестратор Прохода 2: секреты → чанки → контекст → LLM/кэш → строгий порядок фильтрации (`filter_to_paths` → `validate_evidence` → `ignore` → `baseline`) |
 
 ### 3.4. Слой `render/` — терминальный UI и форматы отчёта (5 файлов)
 
@@ -153,15 +154,14 @@
 | `src/code_reviewer/workflows/eval.py` | Eval-стенд для расчёта precision / recall / F1 по набору `evals/*.json` |
 | `src/code_reviewer/workflows/doctor.py` | Команда `doctor`: диагностика окружения, git, парсеров (включая часть Максима), конфига, ключей и LLM API |
 
-### 3.6. Эталонные кейсы `evals/` (22 файла)
+### 3.6. Пилотные эталонные кейсы `evals/` (19 кейсов MVP)
 
-Все 22 JSON-сценария оценки качества AI-ревью:
+Базовый пилотный набор MVP (14 Python + 5 JavaScript):
 
 | Категория | Файлы |
 |---|---|
 | **Python — логика и безопасность (14)** | `evals/bare_except.json`, `evals/dict_keyerror.json`, `evals/eval_usage.json`, `evals/float_equality.json`, `evals/hardcoded_password.json`, `evals/mutable_default.json`, `evals/mutate_during_iteration.json`, `evals/mutation_of_argument.json`, `evals/none_deref.json`, `evals/off_by_one.json`, `evals/resource_leak.json`, `evals/shell_injection.json`, `evals/sql_injection.json`, `evals/swallowed_exception.json` |
 | **JavaScript (5)** | `evals/js_inner_html.json`, `evals/js_loose_equality.json`, `evals/js_missing_await.json`, `evals/js_sort_without_comparator.json`, `evals/missing_return_js.json` |
-| **Go (3)** | `evals/go_defer_in_loop.json`, `evals/go_nil_map.json`, `evals/ignored_error_go.json` |
 
 ### 3.7. Команды CLI Маши (4 файла)
 
@@ -298,12 +298,12 @@
 
 ### Что уверенно объясняет Максим
 - **Двухпроходная архитектура:** зачем строить локальную карту (`init` без LLM) до вызова модели — это экономит токены, даёт модели точный граф зависимостей вместо «слепого» куска diff и позволяет проверять изменения офлайн.
-- **Многоязычный парсинг:** Tier A для Python через стандартный `ast` (выделение функций/классов, сигнатур, docstring и импортов), Tier B для 16 языков через `tree-sitter` + `ts_ast.py`, Tier D (`PlainAdapter`) как безопасный fallback. Отдельно: строгий офлайн-режим `map.fetch_grammars = false` и инкрементальная пересборка по `MAP_VERSION = 2`.
+- **Многоязычный парсинг:** Tier A для Python через стандартный `ast` (выделение функций/классов, сигнатур, docstring и импортов), Tier B для JS/TS/TSX (3 грамматики) через `tree-sitter` + `ts_ast.py`, Tier D (`PlainAdapter`) как безопасный fallback без графа и сигнатурного контекста. Отдельно: строгий офлайн-режим `map.fetch_grammars = false` и инкрементальная пересборка по `MAP_VERSION = 2`.
 - **Граф зависимостей и `TYPE_CHECKING`:** как `resolver.py` превращает текстовые импорты в рёбра графа, как `graph.py` ищет циклические зависимости, и почему импорты внутри `if TYPE_CHECKING:` в Python намеренно исключаются, чтобы не плодить ложные циклы.
 - **Git и безопасность хуков:** сбор diff в разных режимах (`staged`, `unstaged`, `--since-last`, `--range`) и установка `pre-commit` хука, который никогда не затирает чужой скрипт без `--force`.
 
 ### Что уверенно объясняет Маша
 - **Работа с LLM и пул ключей:** OpenAI-совместимый клиент (`httpx`), детерминированный кэш `sha256(model, system, user)` для повторяемых прогонов, потокобезопасная ротация множества ключей из `.code-reviewer/keys.txt` (`KeyPool` под `threading.Lock`) и нераскрытие ключей в логах/`doctor`.
 - **Интеллектуальный конвейер ревью (`review/`):** маскирование секретов до отправки в модель, разбиение diff на чанки по связным компонентам графа, подбор контекста из карты Максима, явный учёт невлезших файлов в `omitted`, а также сканирование всей кодовой базы в `--all`.
-- **Борьба с галлюцинациями и шумом:** строгий порядок фильтрации `filter_to_paths` (отсев несуществующих/левых путей и приведение путей) → `ignore` (`.code-reviewerignore` и inline-директивы по полному тексту файла) → `baseline`, плюс стабильный ID находки `sha256(f"{file}:{line}:{message}")[:8]`.
-- **Качество и визуальный вывод:** воспроизводимый офлайн-`demo`, оценка качества `eval` (precision / recall / F1 по 22 JSON-кейсам), красивый терминальный вывод в `rich` с обязательным экранированием пользовательских строк (`_s()` / `escape()`) и экспорт отчётов в JSON, Markdown и SARIF 2.1.0.
+- **Борьба с галлюцинациями и шумом:** строгий порядок двухуровневой пост-валидации и фильтрации `filter_to_paths` (уровень 1: отсев левых путей и нормализация) → `validate_evidence` (уровень 2: сверка строки `±2` и дословной цитаты `evidence` по исходнику с учётом `rejected`) → `ignore` (`.code-reviewerignore` и inline-директивы по полному тексту файла) → `baseline`, плюс стабильный ID находки `sha256(f"{file}:{line}:{message}")[:8]`.
+- **Качество и визуальный вывод:** воспроизводимый офлайн-`demo`, оценка качества `eval` (precision / recall / F1 + 95% ДИ Уилсона по 19 пилотным JSON-кейсам MVP, `dataset_version`, `incomplete_cases`), корпус секретов `tests/fixtures/secrets_corpus.json` (52 образца), красивый терминальный вывод в `rich` с обязательным экранированием пользовательских строк (`_s()` / `escape()`) и экспорт отчётов в JSON, Markdown и SARIF 2.1.0.

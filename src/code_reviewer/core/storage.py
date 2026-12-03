@@ -167,6 +167,7 @@ def load_last_review(root: Path) -> list[Finding]:
                 category=str(item.get("category", "logic")),
                 message=message,
                 suggestion=str(item.get("suggestion", "")),
+                evidence=str(item.get("evidence", "")),
                 id=str(item.get("id", "")),
             )
         )

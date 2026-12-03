@@ -32,6 +32,7 @@ DEMO_RESPONSE = json.dumps(
             {
                 "file": DEMO_FILE,
                 "line": 2,
+                "evidence": "query = f\"SELECT * FROM users WHERE name = '{name}'\"",
                 "severity": "error",
                 "category": "security",
                 "message": (

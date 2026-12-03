@@ -426,6 +426,7 @@ class Finding:
     category: str
     message: str
     suggestion: str = ""
+    evidence: str = ""
     id: str = ""
 
     def __post_init__(self) -> None:
@@ -433,6 +434,7 @@ class Finding:
         self.category = (self.category or "logic").strip() or "logic"
         self.message = " ".join(self.message.split())
         self.suggestion = " ".join(self.suggestion.split())
+        self.evidence = " ".join(self.evidence.split())
         if not self.id:
             self.id = finding_id(self.file, self.line, self.message)
 
@@ -445,6 +447,7 @@ class Finding:
             category=self.category,
             message=self.message,
             suggestion=self.suggestion,
+            evidence=self.evidence,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -456,4 +459,5 @@ class Finding:
             "category": self.category,
             "message": self.message,
             "suggestion": self.suggestion,
+            "evidence": self.evidence,
         }

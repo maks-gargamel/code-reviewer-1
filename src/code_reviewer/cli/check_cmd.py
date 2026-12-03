@@ -281,7 +281,9 @@ def check_command(
     if result.remote_warning_needed and not state.remote_warned and not quiet:
         err_console.print(
             "[yellow]! Отправка diff во внешний LLM API "
-            f"({_s(config.llm.base_url)}). Секреты маскируются автоматически.[/yellow]"
+            f"({_s(config.llm.base_url)}). Известные форматы секретов маскируются "
+            "эвристически (без 100% гарантии; для чувствительного кода используйте "
+            "локальную модель).[/yellow]"
         )
         state.remote_warned = True
 
@@ -293,12 +295,12 @@ def check_command(
     if selected_format == OutputFormat.JSON:
         payload = findings_json(result.findings)
     elif selected_format == OutputFormat.MD:
-        payload = findings_markdown(result.findings)
+        payload = findings_markdown(result.findings, rejected=result.rejected)
     elif selected_format == OutputFormat.SARIF:
         payload = findings_sarif(result.findings)
 
     if output_file is not None:
-        text = payload or findings_markdown(result.findings)
+        text = payload or findings_markdown(result.findings, rejected=result.rejected)
         try:
             output_file.parent.mkdir(parents=True, exist_ok=True)
             output_file.write_text(text + "\n", encoding="utf-8")
@@ -333,6 +335,7 @@ def check_command(
         cached_chunks=result.cached_chunks,
         duration=result.duration,
         suppressed=result.suppressed,
+        rejected=result.rejected,
         redactions=result.redactions,
         findings=[
             {
@@ -342,6 +345,7 @@ def check_command(
                 "severity": item.severity,
                 "category": item.category,
                 "message": item.message,
+                "evidence": item.evidence,
             }
             for item in result.findings
         ],

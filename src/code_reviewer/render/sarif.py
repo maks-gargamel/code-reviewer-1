@@ -23,6 +23,9 @@ def findings_sarif(findings: list[Finding]) -> str:
             item.category,
             {"id": item.category, "shortDescription": {"text": item.category}},
         )
+        region: dict[str, Any] = {"startLine": max(1, item.line)}
+        if item.evidence:
+            region["snippet"] = {"text": item.evidence}
         result: dict[str, Any] = {
             "ruleId": item.category,
             "level": LEVELS.get(item.severity, "warning"),
@@ -31,7 +34,7 @@ def findings_sarif(findings: list[Finding]) -> str:
                 {
                     "physicalLocation": {
                         "artifactLocation": {"uri": item.file},
-                        "region": {"startLine": max(1, item.line)},
+                        "region": region,
                     }
                 }
             ],

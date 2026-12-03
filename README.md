@@ -49,7 +49,7 @@
    - разбиение большого diff на чанки по связным компонентам графа зависимостей и добавление сигнатур связанных файлов (глубина `[review].context_depth`);
    - кэшированный по `sha256(model, system, user)` вызов OpenAI-совместимого `/chat/completions` через потокобезопасный пул ключей;
    - детерминированная постобработка ответа в строгом порядке:
-     `filter_to_paths` (отсев галлюцинаций вне diff, приведение к каноническому пути) → `ignore` (`.code-reviewerignore` и inline-директивы по полному тексту файла) → `baseline`;
+     `filter_to_paths` (уровень 1: отсев галлюцинаций вне diff, приведение к каноническому пути) → `validate_evidence` (уровень 2: проверка номера строки `±2` и дословной цитаты `evidence` по исходнику; несовпавшие отклоняются с учётом в `rejected`) → `ignore` (`.code-reviewerignore` и inline-директивы по полному тексту файла) → `baseline`;
    - рендеринг отчёта (`table`, `json`, `md`, `sarif`), сохранение истории в `history.jsonl` и `last-review.json`.
 
 ```mermaid
@@ -60,7 +60,7 @@ flowchart LR
     C --> F["Чанкинг по графу и 1-hop контекст"]
     E --> F
     F --> G["OpenAI-совместимый API + KeyPool + Кэш"]
-    G --> H["filter_to_paths -> ignore -> baseline"]
+    G --> H["filter_to_paths -> validate_evidence -> ignore -> baseline"]
     H --> I["table / json / md / sarif + history"]
 ```
 
@@ -73,13 +73,13 @@ flowchart LR
 | Уровень | Языки и расширения | Механизм | Что извлекается |
 |---|---|---|---|
 | **Tier A** | **Python** (`.py`, `.pyi`, `.pyw`) | `stdlib ast` (`PythonAdapter`), без внешних пакетов | Классы, методы, функции (`async def`, вложенные), константы верхнего уровня, аннотации типов, до 3 декораторов, docstrings, импорты; явная фиксация `SyntaxError` |
-| **Tier B** | **JavaScript** (`.js`, `.jsx`, `.mjs`, `.cjs`), **TypeScript** (`.ts`, `.mts`, `.cts`), **TSX** (`.tsx`), **Go** (`.go`), **Rust** (`.rs`), **Java** (`.java`), **Kotlin** (`.kt`, `.kts`), **C#** (`.cs`), **Ruby** (`.rb`), **PHP** (`.php`), **C** (`.c`, `.h`), **C++** (`.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`), **Scala** (`.scala`), **Swift** (`.swift`), **Lua** (`.lua`), **Dart** (`.dart`) — **16 грамматик** | `tree-sitter-language-pack` + `ts_ast.py` | Символы, сигнатуры, doc-комментарии и импорты с обходом AST под каждый язык (ES-модули и CommonJS, `#include`, Go `struct`/`interface`/receiver, Rust `mod`, очистка `<anonymous>` и др.) |
-| **Tier D** | Все остальные языки, конфиги и разметка (`.sh`, `.sql`, `.yaml`, `.toml`, `.md`, `.vue`, `.svelte`, `.zig`, `.ex`, `.proto`, `Dockerfile`, `Makefile` и др.) | `PlainAdapter` (catch-all) | Язык по расширению, число строк (LOC), первый комментарий (fallback при отсутствии грамматики или без `tree-sitter`); в LLM-ревью `git diff` участвуют наравне со всеми языками |
+| **Tier B** | **JavaScript** (`.js`, `.jsx`, `.mjs`, `.cjs`), **TypeScript** (`.ts`, `.mts`, `.cts`), **TSX** (`.tsx`) — **3 грамматики** | `tree-sitter-language-pack` + `ts_ast.py` | Классы, интерфейсы, функции, методы, стрелочные функции, константы, doc-комментарии, импорты (ES-модули и CommonJS) |
+| **Tier D** | Все остальные языки, конфиги и разметка (`.sh`, `.sql`, `.yaml`, `.toml`, `.md`, `.vue`, `.svelte`, `.proto`, `Dockerfile`, `Makefile` и др.) | `PlainAdapter` (catch-all) | Язык по расширению, число строк (LOC), первый комментарий (fallback при отсутствии грамматики или без `tree-sitter`); в LLM-ревью `git diff` участвуют наравне со всеми, но без графа и сигнатурного контекста |
 
 ### Особенности карты и графа зависимостей
 
 - **Три статуса рёбер графа:** `internal` (разрешено в файл внутри репозитория), `external` (внешняя библиотека), `unresolved` (не удалось сопоставить с файлом проекта).
-- **Мультиязыковое разрешение импортов:** flat- и `src/`-layout в Python, относительные пути `./` и `../`, локальные `#include` (с поиском в `include/` / `inc/` / `src/`), модули Go по `go.mod`, пути Rust (`crate::`, `super::`, `self::`, `mod`), пакеты Java / Kotlin / Scala, PHP (PSR-4), Ruby, Lua, Dart (`pubspec.yaml`) и C# namespace.
+- **Разрешение импортов:** flat- и `src/`-layout в Python, относительные пути `./` и `../` (включая `index.js` / `index.ts` / `index.tsx`).
 - **Исключение `if TYPE_CHECKING:` в Python:** импорты внутри блоков `if TYPE_CHECKING:` намеренно исключаются из графа зависимостей, чтобы не создавать ложных циклических связей.
 - **Инкрементальное обновление:** повторный `init` и автоматическое обновление перед `check` перепарсивают только изменённые по размеру и `mtime` файлы (или весь проект при увеличении `MAP_VERSION`).
 - **Строгий офлайн-режим:** при `map.fetch_grammars = false` код никогда не скачивает грамматики `tree-sitter` из сети (если локальной грамматики нет, файл безопасно обрабатывается через `PlainAdapter`).
@@ -336,9 +336,10 @@ code-reviewer check [--root DIR]
 
 - **Отсутствие тихого отбрасывания:** всё, что не поместилось в `--max-files` или `--max-chunks`, попадает в список `omitted` и явно выводится и в промпт модели, и в отчёт.
 - **Строгий порядок фильтрации:**
-  1. `filter_to_paths` — отсеивает галлюцинации по файлам вне проверяемого diff, приводит путь к каноническому и пересчитывает ID;
-  2. `ignore` — применяет `.code-reviewerignore` и директивы `code-reviewer: ignore` / `ignore-file`;
-  3. `baseline` — при `--baseline` отсекает зафиксированные ранее ID.
+  1. `filter_to_paths` (уровень 1) — отсеивает галлюцинации по файлам вне проверяемого diff, приводит путь к каноническому и пересчитывает ID;
+  2. `validate_evidence` (уровень 2) — проверяет наличие строки в проверяемом файле/патче (с допуском `±2` от изменённого участка) и совпадение дословной цитаты `evidence` после нормализации пробелов; несовпавшие отклоняются и учитываются в `rejected`;
+  3. `ignore` — применяет `.code-reviewerignore` и директивы `code-reviewer: ignore` / `ignore-file`;
+  4. `baseline` — при `--baseline` отсекает зафиксированные ранее ID.
 - **Стабильный ID находки:** `sha256(f"{file}:{line}:{message}")[:8]`. На нём строятся дедупликация, `baseline`, `--verify` и метрики в `history`.
 - **Продвижение `last_reviewed_commit`:** точка последнего ревью обновляется **только** если проверка не провалилась по порогу `fail_on`, есть коммит `HEAD` и запускалась полная область (`auto` / `staged` / `--last` / `--since-last` либо полный `--all` без `--path`, `--no-tests` и без `omitted`).
 
@@ -452,10 +453,9 @@ code-reviewer eval [--root DIR] [--cases DIR] [--tolerance N] [--max-cases N] [-
 ```
 
 - **`demo`:** выполняет полный цикл ревью на встроенном примере с SQL-инъекцией, используя записанный ответ без сети, без API-ключа и без установленного `git` (через `difflib` формируется синтетический diff).
-- **`eval`:** прогоняет набор JSON-сценариев из `./evals` (или `--cases DIR`) через реальный пайплайн ревью (с кэшированием в `.code-reviewer/eval-cache/`) и считает micro-average **`precision`**, **`recall`** и **`F1`**. В репозитории уже включены **22 эталонных кейса**:
+- **`eval`:** прогоняет набор JSON-сценариев из `./evals` (или `--cases DIR`) через реальный пайплайн ревью (с кэшированием в `.code-reviewer/eval-cache/`) и считает micro-average **`precision`**, **`recall`**, **`F1`**, **95% доверительный интервал Уилсона** (`recall_ci95`, `precision_ci95`), **`dataset_version`** и **`incomplete_cases`**. Пилотный набор MVP включает **19 кейсов** (оценка ориентировочная и не служит приёмочным критерием до расширения выборки):
   - **14 Python:** `bare_except`, `dict_keyerror`, `eval_usage`, `float_equality`, `hardcoded_password`, `mutable_default`, `mutate_during_iteration`, `mutation_of_argument`, `none_deref`, `off_by_one`, `resource_leak`, `shell_injection`, `sql_injection`, `swallowed_exception`;
-  - **5 JavaScript:** `js_inner_html`, `js_loose_equality`, `js_missing_await`, `js_sort_without_comparator`, `missing_return_js`;
-  - **3 Go:** `go_defer_in_loop`, `go_nil_map`, `ignored_error_go`.
+  - **5 JavaScript:** `js_inner_html`, `js_loose_equality`, `js_missing_await`, `js_sort_without_comparator`, `missing_return_js`.
 
 | Опция `eval` | По умолчанию | Описание |
 |---|---|---|
@@ -489,13 +489,13 @@ api_key_file = ".code-reviewer/keys.txt"
 api_key_env = "CODE_REVIEWER_API_KEY"
 temperature = 0.1
 max_tokens = 2048
-timeout = 90.0
+timeout = 120.0
 retries = 3
 
 [review]
 strictness = "middle"        # junior | middle | senior
 language = "ru"              # ru | en
-max_chunk_tokens = 8000      # порог разбиения большого diff на чанки
+max_chunk_tokens = 4000      # порог чанка (2000–4000 гарантированный профиль; до 8000 без гарантии таймингов)
 max_chunks = 3               # максимум LLM-запросов на одно ревью
 jobs = 1                     # число параллельных потоков при обработке чанков
 max_findings = 12            # максимум замечаний на один чанк
@@ -526,11 +526,11 @@ warn_on_remote = true        # предупреждать при первой о
 | `llm.api_key_env` | `"CODE_REVIEWER_API_KEY"` | Имя переменной окружения для ключей |
 | `llm.temperature` | `0.1` | `0.0 .. 2.0` |
 | `llm.max_tokens` | `2048` | `>= 1` |
-| `llm.timeout` | `90.0` | `> 0.0` (секунд на HTTP-запрос) |
+| `llm.timeout` | `120.0` | `> 0.0` (секунд на HTTP-запрос) |
 | `llm.retries` | `3` | `1 .. 10` (число повторов / попыток) |
 | `review.strictness` | `"middle"` | `"junior"` \| `"middle"` \| `"senior"` — определяет чеклист промпта |
 | `review.language` | `"ru"` | `"ru"` \| `"en"` — язык формулировки замечаний и промпта |
-| `review.max_chunk_tokens` | `8000` | `>= 500` — целевой размер одного чанка в токенах |
+| `review.max_chunk_tokens` | `4000` | `>= 500` — целевой размер одного чанка в токенах (гарантированный профиль: `2000–4000`) |
 | `review.max_chunks` | `3` | `>= 1` — лимит чанков за одно ревью (перекрывается `--max-chunks`) |
 | `review.jobs` | `1` | `1 .. 32` — число потоков обработки чанков (перекрывается `--jobs`) |
 | `review.max_findings` | `12` | `>= 1` — лимит замечаний от модели на один чанк |
@@ -676,7 +676,10 @@ risky_call()  # code-reviewer: ignore
 3. Строковые присваивания чувствительным полям (`api_key`, `apikey`, `secret`, `password`, `passwd`, `token`, `access_key`) без порчи обычного кода вроде `password = user.password`.
 4. Высокоэнтропийные строковые литералы в кавычках (длина `>= 32`, `>= 3` классов символов, энтропия Шеннона `>= 4.2`, не являющиеся путями/URL/чистым hex).
 
-При первом обращении к удалённому API (`privacy.warn_on_remote = true`) в `stderr` выводится однократное уведомление о передаче diff во внешний endpoint и его автоматическом маскировании.
+При первом обращении к удалённому API (`privacy.warn_on_remote = true`) в `stderr` выводится однократное уведомление о передаче diff во внешний endpoint и эвристическом характере маскирования.
+
+> [!WARNING]
+> Маскирование секретов реализовано **эвристически** (best-effort) и **не даёт 100% гарантии** обнаружения нестандартных секретов, а также **не является средством обезличивания** персональных данных по 152-ФЗ. Для репозиториев под NDA или с персональными данными предназначен полностью локальный режим (`Ollama` / `LM Studio`). Полнота и ложные срабатывания эвристики регулярно измеряются на корпусе `tests/fixtures/secrets_corpus.json` (52 образца: 34 позитивных + 18 негативных).
 
 ---
 
@@ -684,10 +687,10 @@ risky_call()  # code-reviewer: ignore
 
 ### Форматы вывода `--format`
 
-- **`table`** — интерактивный вывод в терминал с помощью `rich` (панель сводки, сгруппированные замечания с цветовыми статусами, контекстом и советами по исправлению; весь пользовательский текст безопасно экранируется от Rich-инъекций).
-- **`json`** — машиночитаемый массив/структура с ID, файлом, строкой, `severity`, `category`, сообщением и рекомендацией.
-- **`md`** — Markdown-отчёт (удобен для комментариев к Pull Request / Merge Request или сохранения через `--output review.md`).
-- **`sarif`** — стандарт **SARIF 2.1.0** с `partialFingerprints`, совместимый с вкладкой **Security / Code scanning** на GitHub.
+- **`table`** — интерактивный вывод в терминал с помощью `rich` (панель сводки, сгруппированные замечания с цитатами кода `evidence`, счётчик отклонённых пост-валидацией и советы по исправлению; весь пользовательский текст безопасно экранируется от Rich-инъекций).
+- **`json`** — машиночитаемый массив с `id`, `file`, `line`, `severity`, `category`, `message`, `suggestion` и `evidence`.
+- **`md`** — Markdown-отчёт с колонкой цитаты `evidence` и числом отклонённых замечаний (удобен для комментариев к PR/MR или `--output review.md`).
+- **`sarif`** — стандарт **SARIF 2.1.0** с `partialFingerprints` и `region.snippet.text`, совместимый с вкладкой **Security / Code scanning** на GitHub.
 
 ### Коды возврата CLI
 
@@ -749,6 +752,7 @@ uv run ruff check src tests scripts
 uv run mypy src
 uv run pytest
 uv run code-reviewer demo
+uv run python scripts/benchmark_nfr.py --mode index
 uv run code-reviewer eval --fail-under 0.8
 ```
 

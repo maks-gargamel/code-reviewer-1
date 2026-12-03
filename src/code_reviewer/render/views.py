@@ -80,11 +80,17 @@ def print_eval(report: Any) -> None:
                 f"({_s(item.category or '—')})"
             )
 
-    console.print(
+    r_lo, r_hi = report.recall_ci95
+    summary = (
         f"[bold]Итог:[/bold] precision {report.precision:.0%} · "
-        f"recall {report.recall:.0%} · F1 {report.f1:.0%} · "
-        f"запросов {report.requests} (из кэша {report.cached})"
+        f"recall {report.recall:.0%} (95% ДИ [{r_lo:.0%}; {r_hi:.0%}]) · "
+        f"F1 {report.f1:.0%} · запросов {report.requests} (из кэша {report.cached})"
     )
+    if report.incomplete_cases:
+        summary += f" · незавершённых: {report.incomplete_cases}"
+    console.print(summary)
+    if report.dataset_version:
+        console.print(f"[dim]Набор: {_s(report.dataset_version)}[/dim]")
     console.print()
 
 

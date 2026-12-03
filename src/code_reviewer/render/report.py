@@ -22,11 +22,14 @@ def findings_json(findings: list[Finding]) -> str:
     return json.dumps([item.to_dict() for item in findings], ensure_ascii=False, indent=2)
 
 
-def findings_markdown(findings: list[Finding]) -> str:
+def findings_markdown(findings: list[Finding], *, rejected: int = 0) -> str:
     """Сформировать отчёт в формате Markdown."""
     lines = ["# Результаты ревью", ""]
     if not findings:
         lines.append("Замечаний нет.")
+        if rejected > 0:
+            lines.append("")
+            lines.append(f"Отклонено пост-валидацией: **{rejected}**")
         return "\n".join(lines)
 
     counts = {
@@ -37,17 +40,21 @@ def findings_markdown(findings: list[Finding]) -> str:
     lines.append(
         f"Всего замечаний: **{len(findings)}**" + (f" ({summary})" if summary else "")
     )
+    if rejected > 0:
+        lines.append(f"Отклонено пост-валидацией: **{rejected}**")
     lines.append("")
-    lines.append("| Файл:строка | Уровень | Категория | Замечание | Как исправить |")
-    lines.append("|---|---|---|---|---|")
+    lines.append("| Файл:строка | Уровень | Категория | Замечание | Цитата | Как исправить |")
+    lines.append("|---|---|---|---|---|---|")
     for item in findings:
         location = f"{item.file}:{item.line}" if item.line else item.file
+        quote = f"`{_cell(item.evidence)}`" if item.evidence else "—"
         lines.append(
-            "| `{}` | {} | {} | {} | {} |".format(
+            "| `{}` | {} | {} | {} | {} | {} |".format(
                 _cell(location),
                 _cell(item.severity),
                 _cell(item.category),
                 _cell(item.message),
+                quote,
                 _cell(item.suggestion or "—"),
             )
         )
@@ -179,11 +186,14 @@ def print_findings(result: ReviewResult) -> None:
             style = SEVERITY_STYLE.get(item.severity, "white")
             label = SEVERITY_LABEL.get(item.severity, item.severity)
             location = f"{item.file}:{item.line}" if item.line else item.file
+            message_text = _s(item.message)
+            if item.evidence:
+                message_text += f"\n[dim]> {_s(item.evidence)}[/dim]"
             table.add_row(
                 _s(location),
                 f"[{style}]{_s(label)}[/{style}]",
                 _s(item.category),
-                _s(item.message),
+                message_text,
                 _s(item.suggestion or "—"),
             )
         console.print(table)
@@ -210,6 +220,8 @@ def print_findings(result: ReviewResult) -> None:
         meta.append(f"из кэша: {result.cached_chunks}")
     if result.redactions:
         meta.append(f"скрыто секретов: {result.redactions}")
+    if result.rejected:
+        meta.append(f"отклонено пост-валидацией: {result.rejected}")
     if result.suppressed:
         meta.append(f"подавлено: {result.suppressed}")
     meta.append(human_duration(result.duration))

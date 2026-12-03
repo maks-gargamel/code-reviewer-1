@@ -15,6 +15,8 @@ def test_default_toml_matches_config_defaults(tmp_path: Path, monkeypatch):
 
     loaded = Config.load(tmp_path)
     assert loaded == cfg
+    assert loaded.llm.timeout == 120.0
+    assert loaded.review.max_chunk_tokens == 4000
     assert unknown_config_keys(tmp_path) == []
 
 

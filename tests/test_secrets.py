@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from code_reviewer.review.secrets import PLACEHOLDER, redact
+
+CORPUS_PATH = Path(__file__).resolve().parent / "fixtures" / "secrets_corpus.json"
 
 
 def test_redacts_known_tokens_and_private_keys():
@@ -51,3 +56,34 @@ def test_redacts_high_entropy_quoted_secret():
     assert count == 1
     assert "k9$Lm2" not in text
     assert PLACEHOLDER in text
+
+
+def _sample_text(item: dict[str, object]) -> str:
+    parts = item.get("parts")
+    if isinstance(parts, list):
+        return "".join(str(part) for part in parts)
+    return str(item["text"])
+
+
+def test_secrets_corpus_recall_and_zero_false_positives():
+    payload = json.loads(CORPUS_PATH.read_text(encoding="utf-8"))
+    samples = payload["samples"]
+    assert len(samples) == 52
+
+    positives = [item for item in samples if item["expected_redacted"]]
+    negatives = [item for item in samples if not item["expected_redacted"]]
+    assert len(positives) == 34
+    assert len(negatives) == 18
+
+    hits = 0
+    for item in positives:
+        redacted, count = redact(_sample_text(item))
+        if count >= 1 and PLACEHOLDER in redacted:
+            hits += 1
+    assert hits / len(positives) >= 0.95
+
+    for item in negatives:
+        text = _sample_text(item)
+        redacted, count = redact(text)
+        assert count == 0, f"Ложное срабатывание на {item['id']}"
+        assert redacted == text, f"Изменён легитимный образец {item['id']}"

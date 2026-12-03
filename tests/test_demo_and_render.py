@@ -31,6 +31,7 @@ def _finding(**overrides) -> Finding:
         "category": "logic",
         "message": "Проблема с [bold]разметкой[/bold] и | трубой",
         "suggestion": "Вернуть list[str]",
+        "evidence": "items[0] = value",
     }
     data.update(overrides)
     return Finding(**data)
@@ -48,18 +49,22 @@ def test_run_demo_works_offline_and_without_git(monkeypatch):
     assert result.review.findings[0].file == DEMO_FILE
     assert result.review.findings[0].severity == "error"
     assert "SQL-инъекция" in result.review.findings[0].message
+    assert result.review.findings[0].evidence
 
 
 def test_markdown_json_and_sarif_formats():
     f = _finding()
-    md = findings_markdown([f])
+    md = findings_markdown([f], rejected=2)
     assert "Всего замечаний: **1**" in md
+    assert "Отклонено пост-валидацией: **2**" in md
+    assert "`items[0] = value`" in md
     assert "\\| трубой" in md
     assert "Замечаний нет" in findings_markdown([])
 
     parsed_json = json.loads(findings_json([f]))
     assert parsed_json[0]["file"] == "src/app.py"
     assert parsed_json[0]["id"] == f.id
+    assert parsed_json[0]["evidence"] == "items[0] = value"
 
     sarif = json.loads(findings_sarif([f, _finding(severity="info", category="style")]))
     assert sarif["version"] == "2.1.0"
@@ -68,6 +73,10 @@ def test_markdown_json_and_sarif_formats():
     assert {r["id"] for r in run["tool"]["driver"]["rules"]} == {"logic", "style"}
     assert [res["level"] for res in run["results"]] == ["warning", "note"]
     assert run["results"][0]["partialFingerprints"]["codeReviewerId"] == f.id
+    assert (
+        run["results"][0]["locations"][0]["physicalLocation"]["region"]["snippet"]["text"]
+        == "items[0] = value"
+    )
 
 
 def test_rich_rendering_escapes_brackets_safely(monkeypatch, tmp_path: Path):
@@ -119,6 +128,7 @@ def test_rich_rendering_escapes_brackets_safely(monkeypatch, tmp_path: Path):
         scope="ветка [1]",
         diffset=DiffSet(files=[FileDiff(path="a/[id].py")]),
         findings=[_finding(file="a/[id].py")],
+        rejected=1,
     )
     print_findings(res)
 
@@ -126,3 +136,5 @@ def test_rich_rendering_escapes_brackets_safely(monkeypatch, tmp_path: Path):
     assert "dict[str, int]" in output
     assert "[red]tags[/red]" in output
     assert "[bold]разметкой[/bold]" in output
+    assert "items[0] = value" in output
+    assert "отклонено пост-валидацией: 1" in output

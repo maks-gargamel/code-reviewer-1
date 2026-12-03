@@ -39,22 +39,22 @@
 | `install-hook [--force] [--uninstall]` | Установка/удаление git `pre-commit` хука (`check --quiet`) | Нет |
 | `doctor [--root]` | Диагностика Python, Git, конфига, карты, `tree-sitter`, грамматик, хука и ключей | Нет |
 | `demo` | Демонстрация полного пайплайна без сети, ключа и `git` | Нет |
-| `eval [--cases] [--jobs N] [--fail-under F] [--no-cache] [--json]` | Оценка качества модели (`precision`, `recall`, `F1`) на наборе JSON-кейсов | Да (при промахе кэша) |
+| `eval [--cases] [--jobs N] [--fail-under F] [--no-cache] [--json]` | Оценка качества модели (`precision`, `recall`, `F1`, 95% ДИ Уилсона, `dataset_version`, `incomplete_cases`) на наборе JSON-кейсов | Да (при промахе кэша) |
 
 ### 2.2. Поддержка языков (`indexing`)
 
 - **Tier A — Python** (`.py`, `.pyi`, `.pyw`): stdlib `ast` (`PythonAdapter`), без внешних зависимостей. Аннотации типов, декораторы (до 3), `async def`, вложенные функции, константы верхнего уровня, docstrings, импорты без `if TYPE_CHECKING:`, flat и `src/`-layout, явные `SyntaxError`.
 - **Tier B — Tree-Sitter + AST-дополнение** (`TreeSitterAdapter` + `ts_ast.py`):
-  16 грамматик: `javascript` (`.js`, `.jsx`, `.mjs`, `.cjs`), `typescript` (`.ts`, `.mts`, `.cts`), `tsx` (`.tsx`), `go` (`.go`), `rust` (`.rs`), `java` (`.java`), `kotlin` (`.kt`, `.kts`), `csharp` (`.cs`), `ruby` (`.rb`), `php` (`.php`), `c` (`.c`, `.h`), `cpp` (`.cpp`, `.cc`, `.hpp`, `.hh`, `.cxx`), `scala` (`.scala`), `swift` (`.swift`), `lua` (`.lua`), `dart` (`.dart`).
-- **Граф зависимостей (`resolver.py`):** разрешение относительных импортов (`./`, `../`), `#include` (с поиском в `include/`/`inc/`/`src/`), пакетов Go по `go.mod`, путей Rust (`crate::`, `super::`, `self::`, `mod`), пакетов/пространств имён Java, Kotlin, Scala, PHP, Ruby, Lua, Dart (`pubspec.yaml`) и C#.
-- **Tier D — Catch-all** (`PlainAdapter`): прочие языки, конфиги и разметка (`.sh`, `.sql`, `.yaml`, `.toml`, `.md`, `.vue`, `.svelte`, `.zig`, `.ex`, `.proto`, `Dockerfile`, `Makefile` и т. д.) — определяется язык, LOC и первый комментарий; в LLM-ревью `git diff` участвуют наравне со всеми языками.
+  3 грамматики MVP: `javascript` (`.js`, `.jsx`, `.mjs`, `.cjs`), `typescript` (`.ts`, `.mts`, `.cts`), `tsx` (`.tsx`).
+- **Граф зависимостей (`resolver.py`):** разрешение модулей Python (flat и `src/`-layout) и относительных импортов JS/TS/TSX (`./`, `../`, индексные файлы).
+- **Tier D — Catch-all** (`PlainAdapter`): прочие языки, конфиги и разметка (`.sh`, `.sql`, `.yaml`, `.toml`, `.md`, `.vue`, `.svelte`, `.proto`, `Dockerfile`, `Makefile` и т. д.) — определяется язык, LOC и первый комментарий; в LLM-ревью `git diff` участвуют наравне со всеми языками, но без графа и сигнатурного контекста.
 
 ### 2.3. Фильтрация находок и форматы вывода
 
-1. Строгий порядок постобработки ответа модели:
-   `filter_to_paths` (отсев галлюцинаций вне diff, нормализация пути, пересчёт ID) → `ignore` (`.code-reviewerignore` и `code-reviewer: ignore` / `ignore-file` по полному тексту файла) → `baseline`.
+1. Строгий порядок двухуровневой пост-валидации и фильтрации ответа модели:
+   `filter_to_paths` (уровень 1: отсев галлюцинаций вне diff, нормализация пути, пересчёт ID) → `validate_evidence` (уровень 2: проверка существования строки в пределах `±2` от изменённого участка и совпадения дословной цитаты `evidence` после нормализации пробелов; отклонённые учитываются в `rejected`) → `ignore` (`.code-reviewerignore` и `code-reviewer: ignore` / `ignore-file` по полному тексту файла) → `baseline`.
 2. Стабильный ID находки: `sha256(f"{file}:{line}:{message}")[:8]`.
-3. Форматы отчёта: `table` (Rich-таблица), `json`, `md`, `sarif` (SARIF 2.1.0 с `partialFingerprints`).
+3. Форматы отчёта: `table` (Rich-таблица с цитатами `evidence` и счётчиком `rejected`), `json`, `md`, `sarif` (SARIF 2.1.0 с `partialFingerprints` и `region.snippet`).
 4. Коды возврата CLI:
    - `0` — успех / замечания ниже порога `output.fail_on`;
    - `1` — найдены замечания `>= output.fail_on`, провален `eval --fail-under` или `doctor` нашёл `FAIL`;
@@ -68,9 +68,11 @@
   - ключи читаются из `.code-reviewer/keys.txt` (`0600` на POSIX, `.code-reviewer/` в `.gitignore`) и переменной окружения `CODE_REVIEWER_API_KEY`;
   - исходные значения ключей **никогда** не выводятся в stdout, stderr, JSON, логи и `doctor`;
   - пул ключей (`KeyPool`) потокобезопасен под `threading.Lock` и автоматически ротирует ключ при `401`/`403`/`429`/`5xx` (и 400 с ошибкой ключа), не ротируя при геоблоке региона;
-  - `redact()` автоматически маскирует известные форматы токенов, PEM-ключи, JWT, строковые литералы секретных переменных и высокоэнтропийные строки перед отправкой в облачный API (не ломая `obj.password`).
-- **Детерминизм и прозрачность ограничений:**
+  - `redact()` работает **эвристически** (best-effort, без 100% гарантии обнаружения и не является средством обезличивания по 152-ФЗ): маскирует известные форматы токенов, PEM-ключи, JWT, строковые литералы секретных переменных и высокоэнтропийные строки перед отправкой в облачный API (не ломая `obj.password`); для NDA/ПДн предписан локальный режим (`Ollama` / `LM Studio`); полнота эвристики проверяется на корпусе `tests/fixtures/secrets_corpus.json` (52 образца: 34 позитивных + 18 негативных).
+- **Детерминизм, профили и прозрачность ограничений:**
   - ключ кэша ответов `sha256(model, system, user)` (нормализованный без путей и времени);
+  - дефолтные параметры гарантированного профиля: `review.max_chunk_tokens = 4000` (рабочий диапазон `2000–4000`) и `llm.timeout = 120.0`;
+  - отчёт `eval` публикует `dataset_version`, `incomplete_cases` и 95% доверительный интервал Уилсона (`recall_ci95`, `precision_ci95`), а пилотные метрики на 19 кейсах (14 Python + 5 JS) носят оценочный характер;
   - файлы, не попавшие в `--max-files` или `--max-chunks`, никогда не отбрасываются молча — попадают в `omitted` и отражаются в промпте и отчёте;
   - при `map.fetch_grammars = false` код никогда не обращается к сети для скачивания грамматик `tree-sitter`.
 - **Надёжность хранения:**
@@ -85,8 +87,8 @@
 
 ## 4. Сборка, установка и дистрибуция
 
-- **Разработка:** через `uv` (`uv sync --all-extras`), запуск проверок: `uv run ruff check src tests scripts`, `uv run mypy src`, `uv run pytest`, `uv run cr demo`.
+- **Разработка:** через `uv` (`uv sync --all-extras`), запуск проверок: `uv run ruff check src tests scripts`, `uv run mypy src`, `uv run pytest`, `uv run cr demo`, `uv run python scripts/benchmark_nfr.py --mode index`.
 - **Автономный бинарник (без Python у конечного пользователя):**
-  - сборка через PyInstaller ([build_binary.py](file:///home/gargamel/vyatsu/code-rewiewer/scripts/build_binary.py)) с автоматическим `.sha256` и дымовыми тестами `demo` / `init` / `check --dry-run`;
-  - кроссплатформенный CI/Release ([release.yml](file:///home/gargamel/vyatsu/code-rewiewer/.github/workflows/release.yml)) собирает релизы для Linux (`x86_64`), macOS (`arm64`) и Windows (`x86_64`) при пуше тега `v*`;
-  - скрипты установки: [install.sh](file:///home/gargamel/vyatsu/code-rewiewer/install.sh) (установка в `/usr/local/bin/code-reviewer` + симлинк `cr`, атомарная замена и сверка SHA-256) и [install.ps1](file:///home/gargamel/vyatsu/code-rewiewer/install.ps1) для Windows.
+  - сборка через PyInstaller ([build_binary.py](scripts/build_binary.py)) с автоматическим `.sha256` и дымовыми тестами `demo` / `init` / `check --dry-run`;
+  - кроссплатформенный CI/Release ([release.yml](.github/workflows/release.yml)) собирает релизы для Linux (`x86_64`), macOS (`arm64`) и Windows (`x86_64`) при пуше тега `v*`;
+  - скрипты установки: [install.sh](install.sh) (установка в `/usr/local/bin/code-reviewer` + симлинк `cr`, атомарная замена и сверка SHA-256) и [install.ps1](install.ps1) для Windows.

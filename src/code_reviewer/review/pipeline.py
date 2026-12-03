@@ -16,7 +16,13 @@ from ..llm.protocol import LLMClient
 from ..vcs.diff import DiffScope, DiffSet, collect_diff
 from .chunking import plan_chunks
 from .context import ReviewContext, build_context
-from .findings import dedupe, filter_to_paths, parse_findings, sort_findings
+from .findings import (
+    dedupe,
+    filter_to_paths,
+    parse_findings,
+    sort_findings,
+    validate_evidence,
+)
 from .ignore import IgnoreRules, collect_inline_ignores, filter_findings
 from .prompt import PromptBundle, build_prompt
 from .secrets import redact
@@ -42,6 +48,7 @@ class ReviewResult:
     omitted: list[str] = field(default_factory=list)
     cached_chunks: int = 0
     redactions: int = 0
+    rejected: int = 0
     suppressed: int = 0
     duration: float = 0.0
     raw_responses: list[str] = field(default_factory=list)
@@ -207,12 +214,17 @@ def run_review(
     result.raw_responses = [responses[index] for index in ordered_indices]
 
     collected: list[Finding] = []
+    rejected_level1 = 0
     for index in ordered_indices:
         parsed = parse_findings(responses[index])
         allowed = chunk_paths_by_index.get(index, diffset.changed_paths)
-        collected.extend(filter_to_paths(parsed, allowed))
+        kept_chunk = filter_to_paths(parsed, allowed)
+        rejected_level1 += len(parsed) - len(kept_chunk)
+        collected.extend(kept_chunk)
 
     findings = sort_findings(dedupe(collected))
+    findings, rejected_level2 = validate_evidence(root, diffset, findings)
+    result.rejected = rejected_level1 + rejected_level2
 
     if use_ignore:
         rules = IgnoreRules.load(root)

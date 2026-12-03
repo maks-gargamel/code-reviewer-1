@@ -6,7 +6,7 @@
 
 `code-reviewer` выполняет анализ изменений (git diff) в контексте всего репозитория по двухпроходной схеме:
 
-1. **`init` (локально, без вызовов LLM):** обход файлов с учётом `.gitignore`, извлечение символов, сигнатур, docstrings/комментариев и импортов (Python через stdlib `ast`, остальные 16 языков Tier B через опциональный `tree-sitter-language-pack` + `ts_ast.py`, прочее как Tier D узлы), разрешение импортов в граф зависимостей (`MAP_VERSION = 2`) и сохранение карты в `.code-reviewer/map.json`. Если в git уже есть коммиты и `last_reviewed_commit` пуст — фиксирует первый `HEAD`.
+1. **`init` (локально, без вызовов LLM):** обход файлов с учётом `.gitignore`, извлечение символов, сигнатур, docstrings/комментариев и импортов (Python через stdlib `ast`, JavaScript/TypeScript/TSX Tier B через опциональный `tree-sitter-language-pack` + `ts_ast.py`, прочее как Tier D узлы), разрешение импортов в граф зависимостей (`MAP_VERSION = 2`) и сохранение карты в `.code-reviewer/map.json`. Если в git уже есть коммиты и `last_reviewed_commit` пуст — фиксирует первый `HEAD`.
    - Опциональный режим `init --ai-summary` генерирует краткие описания модулей по их сигнатурам и docstring, кэшируя их в `.code-reviewer/summary-cache/`. Без этого флага `init` никогда не обращается к LLM.
 2. **`check` (ревью diff через LLM):** сбор diff (`auto`, `staged`, `unstaged`, `--last`, `--since-last`, `--commit`, `--range`, а также `--all` по всей карте с `-p/--path`, `--no-tests` и защитой квоты), маскирование секретов, разбиение на чанки по связным компонентам графа зависимостей, сбор контекста из карты, вызов OpenAI-совместимого API, разбор JSON-ответа, фильтрация галлюцинаций и ignore-директив, вывод отчёта (`table` / `json` / `md` / `sarif`) и запись в историю.
 
@@ -24,7 +24,7 @@
 - **Терминальный вывод:** `rich`.
 - **HTTP-клиент к LLM:** `httpx` (OpenAI-совместимый API `/chat/completions`).
 - **Конфигурация и валидация:** `tomllib` (stdlib) + `pydantic` v2.
-- **Парсинг кода:** stdlib `ast` (Tier A: Python), опциональный `tree-sitter` + `tree-sitter-language-pack` (Tier B: JS/TS/TSX, Go, Rust, Java, Kotlin, C/C++, C#, Ruby, PHP, Swift, Lua, Dart, Scala), `PlainAdapter` (Tier D: всё остальное).
+- **Парсинг кода:** stdlib `ast` (Tier A: Python), опциональный `tree-sitter` + `tree-sitter-language-pack` (Tier B: JS/TS/TSX — 3 грамматики), `PlainAdapter` (Tier D: всё остальное).
 - **Тесты и качество кода:** `pytest`, `ruff`, `mypy`.
 
 ## Структура проекта
@@ -52,7 +52,7 @@ docs/                     # справочник CLI и дополнительн
 
 1. **Версия схемы карты (`MAP_VERSION` в `core/models.py`):** обязательно увеличивать при любом изменении логики парсинга, извлечения символов/импортов или формата `map.json`, чтобы инкрементальная сборка пересобирала файлы.
 2. **Стабильный ID находки:** `sha256(f"{file}:{line}:{message}")[:8]`. На нём строятся дедупликация, `baseline`, `--verify` и метрики истории.
-3. **Строгий порядок фильтрации находок:** `filter_to_paths` (отсев файлов вне diff и приведение пути к каноническому с пересчётом ID) → `ignore` (`.code-reviewerignore` и inline-директивы по полному тексту файла) → `baseline`.
+3. **Строгий порядок фильтрации находок:** `filter_to_paths` (уровень 1: отсев файлов вне diff и приведение пути к каноническому с пересчётом ID) → `validate_evidence` (уровень 2: проверка номера строки ±2 от изменённого участка и дословной цитаты `evidence` с учётом в `rejected`) → `ignore` (`.code-reviewerignore` и inline-директивы по полному тексту файла) → `baseline`.
 4. **Отсутствие тихого отбрасывания файлов:** всё, что не поместилось в лимит `max_files` или `max_chunks`, попадает в `omitted` и явно отражается в отчёте и промпте.
 5. **Детерминированный ключ кэша ответов:** `sha256(model, system, user)`. Не включать временные метки и пути временных директорий.
 6. **Коды возврата CLI:**

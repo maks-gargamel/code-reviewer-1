@@ -43,13 +43,13 @@ api_key_file = ".code-reviewer/keys.txt"
 api_key_env = "CODE_REVIEWER_API_KEY"
 temperature = 0.1
 max_tokens = 2048
-timeout = 90.0
+timeout = 120.0
 retries = 3
 
 [review]
 strictness = "middle"        # junior | middle | senior
 language = "ru"              # ru | en
-max_chunk_tokens = 8000      # порог разбиения большого diff на чанки
+max_chunk_tokens = 4000      # порог чанка (2000–4000 гарантирован; до 8000 без гарантий)
 max_chunks = 3               # максимум LLM-запросов на одно ревью
 jobs = 1                     # число параллельных потоков при обработке чанков
 max_findings = 12            # максимум замечаний на один чанк
@@ -108,14 +108,14 @@ class LLMConfig(_BaseSection):
     api_key_env: str = "CODE_REVIEWER_API_KEY"
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)
     max_tokens: int = Field(default=2048, ge=1)
-    timeout: float = Field(default=90.0, gt=0.0)
+    timeout: float = Field(default=120.0, gt=0.0)
     retries: int = Field(default=3, ge=1, le=10)
 
 
 class ReviewConfig(_BaseSection):
     strictness: Strictness = Strictness.MIDDLE
     language: ReviewLanguage = ReviewLanguage.RU
-    max_chunk_tokens: int = Field(default=8000, ge=500)
+    max_chunk_tokens: int = Field(default=4000, ge=500)
     max_chunks: int = Field(default=3, ge=1)
     jobs: int = Field(default=1, ge=1, le=32)
     max_findings: int = Field(default=12, ge=1)

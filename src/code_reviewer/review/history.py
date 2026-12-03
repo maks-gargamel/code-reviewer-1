@@ -26,6 +26,7 @@ class HistoryEntry:
     cached: int = 0
     duration: float = 0.0
     suppressed: int = 0
+    rejected: int = 0
     redactions: int = 0
     findings: list[dict[str, Any]] = field(default_factory=list)
 
@@ -58,6 +59,7 @@ class HistoryEntry:
             "cached": self.cached,
             "duration": round(self.duration, 3),
             "suppressed": self.suppressed,
+            "rejected": self.rejected,
             "redactions": self.redactions,
             "findings": self.findings,
         }
@@ -78,6 +80,7 @@ class HistoryEntry:
             cached=int(data.get("cached", 0)),
             duration=float(data.get("duration", 0.0)),
             suppressed=int(data.get("suppressed", 0)),
+            rejected=int(data.get("rejected", 0)),
             redactions=int(data.get("redactions", 0)),
             findings=[item for item in findings if isinstance(item, dict)]
             if isinstance(findings, list)
@@ -130,6 +133,7 @@ def append_entry(
     suppressed: int,
     redactions: int,
     findings: list[dict[str, Any]],
+    rejected: int = 0,
 ) -> HistoryEntry:
     entry = HistoryEntry(
         created_at=utc_now(),
@@ -143,6 +147,7 @@ def append_entry(
         cached=cached_chunks,
         duration=duration,
         suppressed=suppressed,
+        rejected=rejected,
         redactions=redactions,
         findings=findings,
     )

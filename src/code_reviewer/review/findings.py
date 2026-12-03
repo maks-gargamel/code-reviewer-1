@@ -4,12 +4,21 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any
 
 from ..core.models import SEVERITY_ORDER, Finding
+from ..vcs import git
+from ..vcs.diff import HUNK_HEADER, DiffSet, FileDiff
+
+DEFAULT_EVIDENCE_TOLERANCE = 2
 
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE | re.IGNORECASE)
 _TRAILING_COMMA = re.compile(r",\s*([\]}])")
+
+
+def normalize_whitespace(text: str) -> str:
+    return " ".join(text.split())
 
 
 def normalize_path(path: str) -> str:
@@ -54,6 +63,9 @@ def parse_findings(raw: str) -> list[Finding]:
                 category=str(item.get("category") or "logic"),
                 message=message,
                 suggestion=str(item.get("suggestion") or item.get("fix") or ""),
+                evidence=str(
+                    item.get("evidence") or item.get("quote") or item.get("snippet") or ""
+                ).strip(),
             )
         )
     return sort_findings(dedupe(findings))
@@ -98,6 +110,105 @@ def filter_to_paths(findings: list[Finding], paths: list[str]) -> list[Finding]:
             result.append(item.with_file(suffix_matches[0]))
 
     return result
+
+
+def _parse_patch_lines(file_diff: FileDiff) -> tuple[dict[int, str], set[int]]:
+    """Извлечь карту `{номер_строки: текст}` и множество изменённых строк из патча."""
+    patch_lines: dict[int, str] = {}
+    modified: set[int] = set(file_diff.changed_lines)
+    in_hunk = False
+    new_line = 0
+
+    for line in file_diff.patch.splitlines():
+        hunk = HUNK_HEADER.match(line)
+        if hunk:
+            in_hunk = True
+            new_line = int(hunk.group("start"))
+            continue
+        if not in_hunk or line.startswith("\\"):
+            continue
+        if line.startswith("+"):
+            patch_lines[new_line] = line[1:]
+            modified.add(new_line)
+            new_line += 1
+        elif line.startswith("-"):
+            modified.add(max(1, new_line))
+        else:
+            patch_lines[new_line] = line[1:] if line.startswith(" ") else line
+            new_line += 1
+
+    return patch_lines, modified
+
+
+def _load_source_lines(root: Path, diffset: DiffSet, file_diff: FileDiff) -> list[str] | None:
+    """Прочитать проверяемую версию файла для сверки номеров строк и цитат."""
+    source: str | None = None
+    if diffset.ref_for_content is not None:
+        source = git.read_file_at_ref(root, diffset.ref_for_content, file_diff.path)
+    else:
+        full = root / file_diff.path
+        if full.is_file():
+            try:
+                source = full.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                source = None
+    return source.splitlines() if source is not None else None
+
+
+def validate_evidence(
+    root: Path,
+    diffset: DiffSet,
+    findings: list[Finding],
+    *,
+    tolerance: int = DEFAULT_EVIDENCE_TOLERANCE,
+) -> tuple[list[Finding], int]:
+    """Уровень 2 пост-валидации: проверить номер строки (±tolerance) и цитату `evidence`."""
+    diff_by_path: dict[str, FileDiff] = {item.path: item for item in diffset.files}
+    cache: dict[str, tuple[list[str] | None, dict[int, str], set[int]]] = {}
+    kept: list[Finding] = []
+    dropped = 0
+
+    for item in findings:
+        file_diff = diff_by_path.get(item.file)
+        if file_diff is None:
+            dropped += 1
+            continue
+
+        norm_evidence = normalize_whitespace(item.evidence)
+        if item.line < 1 or not norm_evidence:
+            dropped += 1
+            continue
+
+        cached = cache.get(item.file)
+        if cached is None:
+            patch_lines, modified = _parse_patch_lines(file_diff)
+            full_lines = _load_source_lines(root, diffset, file_diff)
+            cached = (full_lines, patch_lines, modified)
+            cache[item.file] = cached
+        full_lines, patch_lines, modified = cached
+
+        in_full = full_lines is not None and 1 <= item.line <= len(full_lines)
+        in_patch = item.line in patch_lines
+        if not in_full and not in_patch:
+            dropped += 1
+            continue
+
+        if not modified or not any(abs(item.line - m) <= tolerance for m in modified):
+            dropped += 1
+            continue
+
+        candidates: list[str] = []
+        if in_full and full_lines is not None:
+            candidates.append(normalize_whitespace(full_lines[item.line - 1]))
+        if in_patch:
+            candidates.append(normalize_whitespace(patch_lines[item.line]))
+
+        if any(norm_evidence in candidate for candidate in candidates):
+            kept.append(item)
+        else:
+            dropped += 1
+
+    return kept, dropped
 
 
 def worst_severity(findings: list[Finding]) -> str | None:

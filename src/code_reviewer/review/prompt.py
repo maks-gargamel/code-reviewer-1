@@ -64,13 +64,15 @@ SYSTEM_TEMPLATES: dict[str, str] = {
 1. Комментируй только реальные проблемы в изменённых строках.
 2. Не комментируй стиль, форматирование и то, что ловят линтеры.
 3. Если проблема видна только в связке с другим файлом — укажи это в message.
-4. Ссылайся только на файлы и строки, присутствующие в diff. Не выдумывай.
+4. Ссылайся только на файлы и строки, присутствующие в diff. Обязательно приводи дословную
+   цитату проблемной строки кода в поле evidence. Не выдумывай.
 5. severity: error — сломает поведение или безопасность; warning — вероятный дефект;
    info — важное замечание. Категория — одна из: {categories}.
 6. Не более {max_findings} замечаний. Если проблем нет — верни {{"findings": []}}.
 7. Ответ — только валидный JSON-объект без markdown и пояснений:
-   {{"findings": [{{"file": "путь/из/diff.py", "line": 42, "severity": "warning",
-   "category": "logic", "message": "что не так и почему", "suggestion": "как исправить"}}]}}
+   {{"findings": [{{"file": "путь/из/diff.py", "line": 42,
+   "evidence": "дословная цитата строки кода", "severity": "warning",
+   "category": "logic", "message": "что не так", "suggestion": "как исправить"}}]}}
 8. Пиши по-русски, кратко и по делу.
 
 Чеклист проекта: {checklist}
@@ -83,13 +85,15 @@ Rules:
 1. Comment only on real issues in the modified lines.
 2. Do not comment on formatting, naming style, or things caught by linters.
 3. If an issue arises from interaction with another module, explain that in message.
-4. Reference only files and line numbers present in the diff. Do not fabricate paths.
+4. Reference only files and line numbers present in the diff. Always provide a verbatim
+   quote of the offending source line in the evidence field. Do not fabricate paths.
 5. severity: error (breaks behavior/security), warning (likely defect), info (note).
    category must be one of: {categories}.
 6. At most {max_findings} findings. If there are no issues, return {{"findings": []}}.
 7. Reply strictly with a valid JSON object without markdown fences or prose:
-   {{"findings": [{{"file": "path/from/diff.py", "line": 42, "severity": "warning",
-   "category": "logic", "message": "what is wrong and why", "suggestion": "how to fix"}}]}}
+   {{"findings": [{{"file": "path/from/diff.py", "line": 42,
+   "evidence": "verbatim quote of the source line", "severity": "warning",
+   "category": "logic", "message": "what is wrong", "suggestion": "how to fix"}}]}}
 8. Write concisely in English.
 
 Review checklist: {checklist}

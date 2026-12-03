@@ -16,6 +16,7 @@ from code_reviewer.workflows.eval import (
     match_findings,
     run_case,
     run_eval,
+    wilson_interval,
 )
 
 EVALS_DIR = Path(__file__).resolve().parent.parent / "evals"
@@ -31,13 +32,20 @@ class StubClient:
         return self.response
 
 
-def _response(file: str, line: int, message: str = "Проблема") -> str:
+def _response(
+    file: str,
+    line: int,
+    message: str = "Проблема",
+    *,
+    evidence: str = "y = 2",
+) -> str:
     return json.dumps(
         {
             "findings": [
                 {
                     "file": file,
                     "line": line,
+                    "evidence": evidence,
                     "severity": "warning",
                     "category": "logic",
                     "message": message,
@@ -128,6 +136,7 @@ def test_all_shipped_eval_cases_are_well_formed_and_pass_with_oracle():
                     {
                         "file": item.file,
                         "line": item.line,
+                        "evidence": case.changes[item.file].splitlines()[item.line - 1].strip(),
                         "severity": item.severity or "warning",
                         "category": item.category or "logic",
                         "message": f"Оракл: {case.name}",
@@ -147,3 +156,46 @@ def test_all_shipped_eval_cases_are_well_formed_and_pass_with_oracle():
         assert result.error == "", f"{case.name}: {result.error}"
         assert result.recall == 1.0, f"{case.name}: missed {result.missed}"
         assert result.precision == 1.0, f"{case.name}: extra {result.extra}"
+
+
+def test_wilson_interval_and_incomplete_eval_reporting():
+    assert wilson_interval(0, 0) == (0.0, 0.0)
+    lo, hi = wilson_interval(17, 19)
+    assert 0.68 <= lo <= 0.70
+    assert 0.96 <= hi <= 0.98
+
+    class FailingClient:
+        def complete(self, system: str, user: str) -> str:
+            raise RuntimeError("read timeout")
+
+    cases = [
+        Case(
+            name="ok_case",
+            files={"a.py": "x = 1\n"},
+            changes={"a.py": "x = 1\ny = 2\n"},
+            expected=[Expected(file="a.py", line=2, category="logic")],
+        ),
+        Case(
+            name="timeout_case",
+            files={"b.py": "x = 1\n"},
+            changes={"b.py": "x = 1\ny = 2\n"},
+            expected=[Expected(file="b.py", line=2, category="logic")],
+        ),
+    ]
+
+    class OneFailClient:
+        def complete(self, system: str, user: str) -> str:
+            if "b.py" in user:
+                raise RuntimeError("timeout")
+            return _response("a.py", 2, evidence="y = 2")
+
+    report = run_eval(cases, Config(), OneFailClient(), use_cache=False)
+    payload = report.to_dict()
+    assert payload["total_cases"] == 2
+    assert payload["incomplete_cases"] == 1
+    assert payload["dataset_version"].startswith("v1-2-")
+    assert payload["recall"] == 0.5
+    assert len(payload["recall_ci95"]) == 2
+    assert len(payload["precision_ci95"]) == 2
+    assert len(report.cases[1].missed) == 1
+    del FailingClient

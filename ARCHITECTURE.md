@@ -28,10 +28,10 @@ flowchart LR
     A["git ls-files / os.walk"] --> B["indexing/discovery.py"]
     B --> C{"Выбор адаптера"}
     C -->|".py / .pyi / .pyw"| D["PythonAdapter (ast)"]
-    C -->|"16 языков Tier B"| E["TreeSitterAdapter + ts_ast.py"]
+    C -->|"JS / TS / TSX (Tier B)"| E["TreeSitterAdapter + ts_ast.py"]
     C -->|"Прочее / fallback"| F["PlainAdapter"]
     D & E & F --> G["Символы, сигнатуры, импорты"]
-    G --> H["indexing/resolver.py (multi-lang)"]
+    G --> H["indexing/resolver.py (Python, JS/TS)"]
     H --> I["RepoMap (MAP_VERSION=2) + граф зависимостей"]
     I --> J[".code-reviewer/map.json + state.json"]
 ```
@@ -48,7 +48,7 @@ flowchart LR
     G -->|"Hit"| I["review/findings.py"]
     G -->|"Miss"| H["llm/client.py + KeyPool"]
     H --> I
-    I --> J["filter_to_paths -> ignore -> baseline"]
+    I --> J["filter_to_paths -> validate_evidence -> ignore -> baseline"]
     J --> K["render/* (table/json/md/sarif) + history.jsonl"]
 ```
 
@@ -71,13 +71,13 @@ flowchart LR
 
 1. **Индексированный `RepoMap` (`MAP_VERSION = 2`):** ленивые индексы входящих/исходящих/внешних рёбер (`O(1)` lookup вместо линейного сканирования на каждом шаге BFS).
 2. **Потокобезопасный `KeyPool` и управление ключами (`keys`):** параллельные чанки (`--jobs > 1`) разделяют один пул под `threading.Lock`; `keys add/list/remove/clear` обеспечивают скрытый ввод, права `0600` и маскированный вывод.
-3. **Универсальное AST-дополнение поверх `tree-sitter` (`ts_ast.py`) и мульти-языковой `resolver.py`:** поверх `tree-sitter-language-pack` добавлен обход AST для всех 16 языков Tier B (JS/TS/TSX CommonJS, C/C++ `#include` и сигнатуры, Go `struct`/`interface`/receiver, Rust `mod`, очистка `<anonymous>` в Kotlin/Java/Lua/C++, Dart методы/функции, Swift/Scala/PHP/Ruby/C# импорты), а `resolver.py` связывает внутренние модули по `go.mod`, `crate::`, JVM-пакетам, PSR-4, `pubspec.yaml`, C# namespace и `include/`.
+3. **AST-дополнение поверх `tree-sitter` (`ts_ast.py`) и `resolver.py` для JS/TS/TSX:** поверх `tree-sitter-language-pack` добавлен обход AST для 3 грамматик Tier B MVP (`javascript`, `typescript`, `tsx`: классы, интерфейсы, функции, методы, стрелочные функции, ES-модули и CommonJS `require`), а `resolver.py` связывает внутренние модули Python (flat / `src/`-layout) и JS/TS (`./`, `../`, `index.*`).
 4. **Режим полного аудита и защита квоты (`review/scan.py`):** `check --all` строит синтетический diff по карте (исключая не-код и опционально `--no-tests`, фильтруясь через `-p/--path`), с `--dry-run` показывает план чанков/кэша и требует подтверждения при `> 10` некэшированных удалённых запросах.
 5. **Упаковка в один бинарник (`scripts/build_binary.py`, `install.sh`, `install.ps1`):** PyInstaller-сборка и установщики под Linux (`/usr/local/bin`), macOS и Windows; `pre-commit` хук умеет определять `sys.frozen`.
 6. **Строгий офлайн-режим (`fetch_grammars = false`):** флаг контролирует и prefetch, и пофайловую проверку без сетевых загрузок.
-7. **Аккуратное маскирование секретов:** не портит длинные идентификаторы и обращения к свойствам (`password = user.password`), маскируя реальные ключи провайдеров, PEM-блоки, JWT, высокоэнтропийные строковые литералы и строковые значения чувствительных переменных.
+7. **Эвристическое маскирование секретов (`secrets.py` + `tests/fixtures/secrets_corpus.json`):** не портит длинные идентификаторы и обращения к свойствам (`password = user.password`), маскируя известные ключи провайдеров, PEM-блоки, JWT, высокоэнтропийные строковые литералы и строковые значения чувствительных переменных (best-effort, без 100% гарантии; полнота проверяется на корпусе из 52 образцов).
 8. **Полный анализ inline-директив игнорирования:** `# code-reviewer: ignore` и `# code-reviewer: ignore-file` читаются из полного содержимого проверяемой версии файла (рабочее дерево или `git show <ref>:<path>`), а не только из добавленных `+`-строк diff.
-9. **Единый JSON-контракт с LLM:** промпт запрашивает `{"findings": [...]}` в соответствии с `response_format={"type": "json_object"}`, при этом парсер принимает и объект с ключом `findings`, и массив `[...]`, и одиночный объект находки.
-10. **Честная фильтрация путей и обновление состояния:** `filter_to_paths` переписывает сокращённый путь на канонический с пересчётом ID; `init` фиксирует первый `HEAD` при наличии коммитов, а `last_reviewed_commit` не перезаписывается старым `--commit`, упавшей проверкой или частичным `--all`.
-11. **Точный расчёт метрик в `eval` и `history`:** оптимальное сопоставление находок по минимальной дистанции строк, корректный расчёт `precision = 0%` при отсутствии предсказаний на кейсах с дефектами, учёт списка изменённых файлов в `acceptance`.
+9. **Единый JSON-контракт с LLM:** промпт запрашивает `{"findings": [...]}` с обязательным полем `evidence` в соответствии с `response_format={"type": "json_object"}`, при этом парсер принимает и объект с ключом `findings`, и массив `[...]`, и одиночный объект находки.
+10. **Двухуровневая пост-валидация и обновление состояния:** уровень 1 (`filter_to_paths`) отсеивает пути вне diff и переписывает сокращённый путь на канонический с пересчётом ID; уровень 2 (`validate_evidence`) сверяет номер строки (`±2` от изменённого участка) и дословную цитату `evidence` с исходником, учитывая отклонённые замечания в `ReviewResult.rejected` и `history.jsonl`; `init` фиксирует первый `HEAD`, а `last_reviewed_commit` не перезаписывается старым `--commit`, упавшей проверкой или частичным `--all`.
+11. **Точный расчёт метрик в `eval`, `history` и замерах НФТ:** оптимальное сопоставление находок по минимальной дистанции строк, корректный расчёт `precision = 0%` при отсутствии предсказаний на кейсах с дефектами, 95% доверительный интервал Уилсона (`recall_ci95`, `precision_ci95`), `dataset_version` и `incomplete_cases` в `eval`, учёт списка изменённых файлов в `acceptance`, а также воспроизводимые замеры НФТ-2 и НФТ-3 в `scripts/benchmark_nfr.py`.
 12. **Автономные `demo` и `eval`:** работают даже без установленного `git` в системе, формируя unified diff через `difflib`.

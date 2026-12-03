@@ -31,6 +31,7 @@ RESPONSE = json.dumps(
             {
                 "file": "pkg/utils.py",
                 "line": 2,
+                "evidence": "return 2",
                 "severity": "warning",
                 "category": "logic",
                 "message": "Возвращается захардкоженное значение",
@@ -67,6 +68,7 @@ def test_review_parses_caches_and_filters_hallucinations(project: Path):
     assert client.calls == 1
     assert second.cached_chunks == 1
     assert [f.file for f in first.findings] == ["pkg/utils.py"]
+    assert first.rejected == 1
     assert "### pkg/models.py" in first.prompt.user
     assert first.remote_warning_needed is True
 
@@ -129,6 +131,7 @@ def test_parallel_chunks_when_chunks_exceed_jobs(project: Path):
                                     {
                                         "file": name,
                                         "line": 1,
+                                        "evidence": "x = 2",
                                         "severity": "warning",
                                         "category": "logic",
                                         "message": f"Проблема в {name}",
@@ -155,3 +158,60 @@ def test_parallel_chunks_when_chunks_exceed_jobs(project: Path):
     )
     assert res.chunks == 5
     assert {f.file for f in res.findings} == set(names)
+
+
+def test_review_rejects_fabricated_evidence_and_counts_rejected(project: Path):
+    repo_map = build_map(project, Config()).repo_map
+    diffset = _diff_for_utils(
+        "def helper() -> int:\n    return 1\n",
+        "def helper() -> int:\n    return 2\n",
+    )
+    payload = json.dumps(
+        {
+            "findings": [
+                {
+                    "file": "pkg/utils.py",
+                    "line": 2,
+                    "evidence": "return 2",
+                    "severity": "warning",
+                    "category": "logic",
+                    "message": "Валидное замечание",
+                },
+                {
+                    "file": "ghost.py",
+                    "line": 1,
+                    "evidence": "x = 1",
+                    "severity": "error",
+                    "category": "bug",
+                    "message": "Левый путь",
+                },
+                {
+                    "file": "pkg/utils.py",
+                    "line": 99,
+                    "evidence": "return 2",
+                    "severity": "error",
+                    "category": "bug",
+                    "message": "Несуществующая строка",
+                },
+                {
+                    "file": "pkg/utils.py",
+                    "line": 2,
+                    "evidence": "return nonexistent()",
+                    "severity": "error",
+                    "category": "bug",
+                    "message": "Выдуманная цитата",
+                },
+            ]
+        },
+        ensure_ascii=False,
+    )
+    res = run_review(
+        project,
+        Config(),
+        repo_map,
+        diffset=diffset,
+        client=StubClient(payload),
+        use_cache=False,
+    )
+    assert [item.message for item in res.findings] == ["Валидное замечание"]
+    assert res.rejected == 3
