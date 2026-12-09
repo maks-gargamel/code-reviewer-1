@@ -12,6 +12,7 @@ from rich.table import Table
 
 from ..core.config import Config
 from ..llm.keys import StoredKeyEntry
+from ..llm.local_models import LocalModelsStore
 from ..review.history import HistoryEntry, Metrics
 from .console import _s, console, human_duration, human_size
 from .report import print_findings
@@ -275,6 +276,76 @@ def keys_json(
                     "source": entry.source,
                 }
                 for entry in entries
+            ],
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+
+
+def print_local_models(
+    store: LocalModelsStore,
+    *,
+    store_path: Path,
+    default_url: str,
+) -> None:
+    if not store.models:
+        console.print()
+        console.print("[yellow]Локальные модели не добавлены.[/yellow]")
+        console.print(f"[dim]Реестр: {_s(store_path)}[/dim]")
+        console.print(
+            "[dim]Добавить модель: code-reviewer models add qwen2.5-coder:7b 7B[/dim]"
+        )
+        console.print()
+        return
+
+    table = Table(title="Локальные модели (Ollama)", header_style="bold")
+    table.add_column("#", justify="right", no_wrap=True)
+    table.add_column("Активна", justify="center", no_wrap=True)
+    table.add_column("Модель", no_wrap=True)
+    table.add_column("Параметры", justify="right", no_wrap=True)
+    table.add_column("URL", overflow="fold")
+    table.add_column("Комментарий", overflow="fold")
+
+    for index, item in enumerate(store.models, start=1):
+        is_active = item.name == store.active or (not store.active and index == 1)
+        marker = "[green]*[/green]" if is_active else ""
+        table.add_row(
+            str(index),
+            marker,
+            _s(item.name),
+            _s(item.parameters),
+            _s(item.base_url or default_url),
+            _s(item.comment) or "—",
+        )
+
+    console.print()
+    console.print(table)
+    console.print(f"[dim]Реестр: {_s(store_path)}[/dim]")
+    console.print()
+
+
+def local_models_json(
+    store: LocalModelsStore,
+    *,
+    store_path: Path,
+    default_url: str,
+) -> str:
+    return json.dumps(
+        {
+            "store_path": str(store_path),
+            "active": store.active,
+            "default_url": default_url,
+            "models": [
+                {
+                    "index": index,
+                    "active": item.name == store.active or (not store.active and index == 1),
+                    "name": item.name,
+                    "parameters": item.parameters,
+                    "base_url": item.base_url or default_url,
+                    "comment": item.comment,
+                }
+                for index, item in enumerate(store.models, start=1)
             ],
         },
         ensure_ascii=False,

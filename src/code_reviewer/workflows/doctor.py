@@ -12,6 +12,7 @@ from ..core.errors import ConfigError, LLMError
 from ..indexing.builder import load_map, stale_files
 from ..indexing.parsers import treesitter
 from ..llm.keys import load_api_keys, read_api_keys, resolve_api_key_file
+from ..llm.local_models import resolve_active_local_model
 from ..review.history import load_history
 from ..vcs import git
 from ..vcs.hooks import MARKER, hook_path
@@ -125,6 +126,9 @@ def run_checks(root: Path) -> list[Check]:
         )
     )
 
+    active_local = resolve_active_local_model(root) if config.llm.fallback_to_local else None
+    has_keys = False
+
     if config.is_local_llm():
         checks.append(
             Check(
@@ -142,6 +146,7 @@ def run_checks(root: Path) -> list[Check]:
             checks.append(Check("Ключ API", FAIL, str(exc)))
         else:
             if keys:
+                has_keys = True
                 sources: list[str] = []
                 if file_keys:
                     sources.append(str(key_file))
@@ -151,11 +156,39 @@ def run_checks(root: Path) -> list[Check]:
                 checks.append(
                     Check("Ключ API", OK, f"{len(keys)} шт.: " + " + ".join(sources))
                 )
+            elif active_local is not None:
+                checks.append(
+                    Check(
+                        "Ключ API",
+                        WARN,
+                        f"ключей нет — будет использована локальная модель {active_local.name}",
+                    )
+                )
             else:
                 detail = f"нет ключей: добавьте через `keys add`, {config.llm.api_key_env}"
                 if key_file is not None:
                     detail += f" или {key_file}"
                 checks.append(Check("Ключ API", WARN, detail))
+
+    if active_local is not None:
+        url = active_local.base_url or config.llm.ollama_url
+        checks.append(
+            Check(
+                "Локальная модель",
+                OK,
+                f"{active_local.name} ({active_local.parameters}) · {url}",
+            )
+        )
+    elif not config.is_local_llm() and not has_keys:
+        checks.append(
+            Check(
+                "Локальная модель",
+                WARN,
+                "не добавлена (добавить: models add <имя> <параметры>)",
+            )
+        )
+    else:
+        checks.append(Check("Локальная модель", OK, "не настроена (опционально)"))
 
     return checks
 

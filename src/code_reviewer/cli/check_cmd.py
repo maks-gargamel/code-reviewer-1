@@ -250,6 +250,13 @@ def check_command(
         ):
             console.print(f"[dim]чанк {index}/{total}: файлов {files_count}[/dim]")
 
+    def _on_fallback(reason: str, model_name: str) -> None:
+        if not quiet:
+            err_console.print(
+                f"[yellow]Переключение на локальную модель Ollama:[/yellow] {_s(model_name)} "
+                f"[dim]({_s(reason)})[/dim]"
+            )
+
     result = run_review(
         root,
         config,
@@ -267,6 +274,7 @@ def check_command(
         max_chunks=effective_max_chunks,
         jobs=jobs or config.review.jobs,
         progress=_progress,
+        on_fallback=_on_fallback,
     )
 
     if result.diffset.is_empty():

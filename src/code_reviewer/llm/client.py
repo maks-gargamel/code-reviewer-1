@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -13,6 +16,9 @@ from .. import __version__
 from ..core.config import Config
 from ..core.errors import LLMError
 from .keys import KeyPool, load_api_keys, resolve_api_key_file
+from .local_models import resolve_active_local_model
+
+FallbackCallback = Callable[[str, str], None]
 
 DEFAULT_RETRIES = 3
 BACKOFF_BASE = 1.5
@@ -102,6 +108,15 @@ class OpenAICompatClient:
     @property
     def current_key(self) -> str:
         return self._pool.current_key
+
+    @property
+    def is_local(self) -> bool:
+        host = (urlparse(self.base_url).hostname or "").lower()
+        return host in {"localhost", "127.0.0.1", "::1"}
+
+    @property
+    def using_fallback(self) -> bool:
+        return False
 
     def close(self) -> None:
         self._http.close()
@@ -242,15 +257,109 @@ class OpenAICompatClient:
             raise LLMError(f"запрос к модели не удался (HTTP {status}): {detail}")
 
 
+@dataclass(slots=True)
+class FallbackLLMClient:
+    """Клиент с автоматическим переключением на локальную Ollama при исчерпании ключей."""
+
+    primary: OpenAICompatClient
+    fallback: OpenAICompatClient
+    on_fallback: FallbackCallback | None = None
+
+    _lock: threading.Lock = field(init=False, repr=False, default_factory=threading.Lock)
+    _use_fallback: bool = field(init=False, repr=False, default=False)
+
+    @property
+    def keys(self) -> tuple[str, ...]:
+        return self.primary.keys
+
+    @property
+    def model(self) -> str:
+        with self._lock:
+            return self.fallback.model if self._use_fallback else self.primary.model
+
+    @property
+    def using_fallback(self) -> bool:
+        with self._lock:
+            return self._use_fallback
+
+    @property
+    def is_local(self) -> bool:
+        with self._lock:
+            return self._use_fallback or self.primary.is_local
+
+    def close(self) -> None:
+        self.primary.close()
+        self.fallback.close()
+
+    def complete(self, system: str, user: str) -> str:
+        with self._lock:
+            already_fallback = self._use_fallback
+        if already_fallback:
+            return self.fallback.complete(system, user)
+
+        try:
+            return self.primary.complete(system, user)
+        except LLMError as primary_exc:
+            notify = False
+            with self._lock:
+                if not self._use_fallback:
+                    self._use_fallback = True
+                    notify = True
+            if notify and self.on_fallback is not None:
+                self.on_fallback(str(primary_exc), self.fallback.model)
+            try:
+                return self.fallback.complete(system, user)
+            except LLMError as fb_exc:
+                raise LLMError(
+                    f"{primary_exc}\n"
+                    f"Резервный переход на локальную модель Ollama "
+                    f"({self.fallback.model} @ {self.fallback.base_url}) также не удался: "
+                    f"{fb_exc}\n"
+                    f"Убедитесь, что Ollama запущена (`ollama serve`) и модель загружена "
+                    f"(`ollama pull {self.fallback.model}`)."
+                ) from fb_exc
+
+
 def client_from_config(
     config: Config,
     root: Path | None = None,
     *,
     transport: httpx.BaseTransport | None = None,
-) -> OpenAICompatClient:
-    """Создать OpenAI-совместимый клиент из конфигурации проекта."""
+    on_fallback: FallbackCallback | None = None,
+) -> OpenAICompatClient | FallbackLLMClient:
+    """Создать OpenAI-совместимый клиент из конфигурации проекта (с fallback на Ollama)."""
     api_keys = load_api_keys(config, root)
-    if not api_keys and not config.is_local_llm():
+    if config.is_local_llm():
+        if not config.llm.model.strip():
+            raise LLMError("в config.toml не указана модель ([llm] model)")
+        return OpenAICompatClient(
+            base_url=config.llm.base_url,
+            model=config.llm.model,
+            api_keys=tuple(api_keys),
+            temperature=config.llm.temperature,
+            max_tokens=config.llm.max_tokens,
+            timeout=config.llm.timeout,
+            retries=config.llm.retries,
+            transport=transport,
+        )
+
+    active_local = resolve_active_local_model(root) if config.llm.fallback_to_local else None
+
+    if not api_keys:
+        if active_local is not None:
+            if on_fallback is not None:
+                on_fallback("API-ключи не заданы", active_local.name)
+            return OpenAICompatClient(
+                base_url=active_local.base_url or config.llm.ollama_url,
+                model=active_local.name,
+                api_keys=(),
+                temperature=config.llm.temperature,
+                max_tokens=config.llm.max_tokens,
+                timeout=config.llm.timeout,
+                retries=1,
+                transport=transport,
+            )
+
         path = resolve_api_key_file(config.llm.api_key_file, root)
         sources = [f"переменная окружения {config.llm.api_key_env} пуста"]
         if path is not None:
@@ -261,14 +370,15 @@ def client_from_config(
         raise LLMError(
             "не задан ключ API: "
             + "; ".join(sources)
-            + ".\nДобавьте ключ командой `code-reviewer keys add` или задайте "
-            "переменную окружения. Посмотреть промпт без ключа: check --dry-run."
+            + ".\nДобавьте ключ командой `code-reviewer keys add`, задайте переменную окружения "
+            "или добавьте локальную модель `code-reviewer models add <имя> <параметры>`. "
+            "Посмотреть промпт без ключа: check --dry-run."
         )
 
     if not config.llm.model.strip():
         raise LLMError("в config.toml не указана модель ([llm] model)")
 
-    return OpenAICompatClient(
+    primary = OpenAICompatClient(
         base_url=config.llm.base_url,
         model=config.llm.model,
         api_keys=tuple(api_keys),
@@ -278,3 +388,18 @@ def client_from_config(
         retries=config.llm.retries,
         transport=transport,
     )
+
+    if active_local is not None:
+        fallback = OpenAICompatClient(
+            base_url=active_local.base_url or config.llm.ollama_url,
+            model=active_local.name,
+            api_keys=(),
+            temperature=config.llm.temperature,
+            max_tokens=config.llm.max_tokens,
+            timeout=config.llm.timeout,
+            retries=1,
+            transport=transport,
+        )
+        return FallbackLLMClient(primary=primary, fallback=fallback, on_fallback=on_fallback)
+
+    return primary

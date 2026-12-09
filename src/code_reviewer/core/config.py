@@ -29,6 +29,8 @@ CACHE_DIR = "cache"
 EVAL_CACHE_DIR = "eval-cache"
 SUMMARY_CACHE_DIR = "summary-cache"
 DEFAULT_KEYS_FILE = ".code-reviewer/keys.txt"
+DEFAULT_OLLAMA_URL = "http://localhost:11434/v1"
+LOCAL_MODELS_NAME = "local-models.json"
 
 DEFAULT_CONFIG_TOML = """\
 # Конфигурация code-reviewer.
@@ -41,6 +43,8 @@ base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
 model = "gemini-3.5-flash"
 api_key_file = ".code-reviewer/keys.txt"
 api_key_env = "CODE_REVIEWER_API_KEY"
+ollama_url = "http://localhost:11434/v1"
+fallback_to_local = true
 temperature = 0.1
 max_tokens = 2048
 timeout = 120.0
@@ -76,6 +80,8 @@ KNOWN_KEYS: dict[str, set[str]] = {
         "model",
         "api_key_file",
         "api_key_env",
+        "ollama_url",
+        "fallback_to_local",
         "temperature",
         "max_tokens",
         "timeout",
@@ -106,6 +112,8 @@ class LLMConfig(_BaseSection):
     model: str = "gemini-3.5-flash"
     api_key_file: str = DEFAULT_KEYS_FILE
     api_key_env: str = "CODE_REVIEWER_API_KEY"
+    ollama_url: str = DEFAULT_OLLAMA_URL
+    fallback_to_local: bool = True
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)
     max_tokens: int = Field(default=2048, ge=1)
     timeout: float = Field(default=120.0, gt=0.0)

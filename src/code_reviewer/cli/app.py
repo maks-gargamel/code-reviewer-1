@@ -19,6 +19,7 @@ from .eval_cmd import demo_command, eval_command
 from .init_cmd import init_command, status_command
 from .keys_cmd import keys_app
 from .map_cmd import map_app
+from .models_cmd import models_app
 from .ops_cmd import (
     cache_command,
     config_app,
@@ -147,6 +148,7 @@ app.command("doctor")(doctor_command)
 app.add_typer(map_app, name="map")
 app.add_typer(config_app, name="config")
 app.add_typer(keys_app, name="keys")
+app.add_typer(models_app, name="models")
 
 
 def _ensure_utf8_stdio() -> None:

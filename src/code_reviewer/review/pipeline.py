@@ -11,7 +11,7 @@ from pathlib import Path
 from ..core.config import CACHE_DIR, Config, service_dir
 from ..core.models import Finding, RepoMap
 from ..core.storage import ResponseCache, cache_key
-from ..llm.client import client_from_config
+from ..llm.client import FallbackCallback, client_from_config
 from ..llm.protocol import LLMClient
 from ..vcs.diff import DiffScope, DiffSet, collect_diff
 from .chunking import plan_chunks
@@ -99,6 +99,7 @@ def run_review(
     cache_dir: Path | None = None,
     jobs: int | None = None,
     progress: ProgressCallback | None = None,
+    on_fallback: FallbackCallback | None = None,
 ) -> ReviewResult:
     """Выполнить полный цикл ревью изменений."""
     started = time.perf_counter()
@@ -176,10 +177,11 @@ def run_review(
 
     active_client = client
     if pending and active_client is None:
-        active_client = client_from_config(config, root)
+        active_client = client_from_config(config, root, on_fallback=on_fallback)
 
     if active_client is not None and pending:
-        if not config.is_local_llm() and config.privacy.warn_on_remote:
+        is_local = getattr(active_client, "is_local", config.is_local_llm())
+        if not is_local and config.privacy.warn_on_remote:
             result.remote_warning_needed = True
 
         worker_count = max(1, min(max(1, jobs or config.review.jobs), len(pending)))
@@ -188,7 +190,13 @@ def run_review(
                 raw = active_client.complete(prompt.system, prompt.user)
                 responses[index] = raw
                 if use_cache:
-                    cache.put(key, config.llm.model, raw)
+                    used_model = str(getattr(active_client, "model", config.llm.model))
+                    eff_key = (
+                        cache_key(used_model, prompt.system, prompt.user)
+                        if used_model != config.llm.model
+                        else key
+                    )
+                    cache.put(eff_key, used_model, raw)
                 if progress is not None:
                     progress(index, total, files_count)
         else:
@@ -196,17 +204,24 @@ def run_review(
                 futures = {
                     pool.submit(active_client.complete, prompt.system, prompt.user): (
                         index,
+                        prompt,
                         key,
                         files_count,
                     )
                     for index, prompt, key, files_count in pending
                 }
                 for future in as_completed(futures):
-                    index, key, files_count = futures[future]
+                    index, prompt, key, files_count = futures[future]
                     raw = future.result()
                     responses[index] = raw
                     if use_cache:
-                        cache.put(key, config.llm.model, raw)
+                        used_model = str(getattr(active_client, "model", config.llm.model))
+                        eff_key = (
+                            cache_key(used_model, prompt.system, prompt.user)
+                            if used_model != config.llm.model
+                            else key
+                        )
+                        cache.put(eff_key, used_model, raw)
                     if progress is not None:
                         progress(index, total, files_count)
 

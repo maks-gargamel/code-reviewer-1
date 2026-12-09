@@ -33,6 +33,12 @@ def mock_transport(
     return httpx.MockTransport(handler)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_xdg_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Изолировать пользовательский ~/.config/code-reviewer от хоста в тестах."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".xdg-config"))
+
+
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
     """Небольшой Python-проект (без обязательной зависимости от установленного git)."""

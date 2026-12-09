@@ -75,6 +75,20 @@ code-reviewer keys clear [--root DIR]
 - Файл `.code-reviewer/keys.txt` записывается атомарно с правами `0600`, а `.code-reviewer/` при необходимости добавляется в `.gitignore`.
 - `keys list` и `keys list --json` отображают ключи только в маскированном виде (исходные значения никогда не печатаются).
 
+### `models` — локальные модели (Ollama) и fallback
+
+```bash
+code-reviewer models add NAME PARAMS [-u|--url URL] [-c|--comment TEXT] [--use] [--project] [--root DIR]
+code-reviewer models list [--json] [--project] [--root DIR]
+code-reviewer models use NAME_OR_INDEX [--project] [--root DIR]
+code-reviewer models remove NAME_OR_INDEX [--project] [--root DIR]
+code-reviewer models clear [--project] [--root DIR]
+code-reviewer models ollama [-u|--url URL] [--root DIR]
+```
+
+- По умолчанию для ревью используются API-ключи (`keys`). Если ключей нет или все ключи исчерпаны/недоступны, `code-reviewer` автоматически переключается на активную локальную модель Ollama (если она добавлена через `models add` и `llm.fallback_to_local = true`).
+- По умолчанию реестр хранится глобально (`~/.config/code-reviewer/local-models.json`), флаг `--project` использует `.code-reviewer/local-models.json`.
+
 ### Обслуживание, конфиг и CI
 
 ```bash
