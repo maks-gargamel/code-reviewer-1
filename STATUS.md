@@ -7,7 +7,7 @@
 ## 1. Текущее состояние и git-история
 
 - **Версия пакета:** `0.2.0` ([pyproject.toml](pyproject.toml), [__init__.py](src/code_reviewer/__init__.py)) — **MVP реализован и согласован с ТЗ (Python + JS/TS/TSX)**.
-- **Последний релизный тег на GitHub:** `v0.1.0` (`81b2f6a`).
+- **Последний релизный тег на GitHub:** `v0.2.0` (Linux + Windows, опционально macOS).
 - **Ключевые коммиты на `main`:**
   - `81b2f6a` — упаковка в автономный бинарник PyInstaller, `install.sh`, `install.ps1`, GitHub Release workflow.
   - `4181a0d` — группа CLI-команд `keys` (`add`, `list`, `remove`, `clear`).
@@ -64,6 +64,5 @@
 
 ## 5. Открытый бэклог и следующие шаги
 
-1. **Выпуск релиза `v0.2.0`:** обновить версию до `0.2.0` в [pyproject.toml](pyproject.toml) и [__init__.py](src/code_reviewer/__init__.py), пересобрать локальный бинарник (`uv run python scripts/build_binary.py --checksum`), создать и запушить тег `v0.2.0`.
-2. **Серийные замеры НФТ-2 и НФТ-3:** прогнать `uv run python scripts/benchmark_nfr.py --mode index` (100 прогонов, 500 файлов) и `--mode review` (30 прогонов без кэша).
-3. **Расширение eval-набора (Этап 2):** довести набор до 100–150 кейсов (включая 20–30 TypeScript-кейсов) и сравнить с базовым уровнем линтеров (`ruff`, `eslint`).
+1. **Серийные замеры НФТ-2 и НФТ-3:** прогнать `uv run python scripts/benchmark_nfr.py --mode index` (100 прогонов, 500 файлов) и `--mode review` (30 прогонов без кэша).
+2. **Расширение eval-набора (Этап 2):** довести набор до 100–150 кейсов (включая 20–30 TypeScript-кейсов) и сравнить с базовым уровнем линтеров (`ruff`, `eslint`).
