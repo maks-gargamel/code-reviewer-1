@@ -6,8 +6,8 @@
 
 ## 1. Текущее состояние и git-история
 
-- **Версия пакета:** `0.2.0` ([pyproject.toml](pyproject.toml), [__init__.py](src/code_reviewer/__init__.py)) — **MVP реализован и согласован с ТЗ (Python + JS/TS/TSX)**.
-- **Последний релизный тег на GitHub:** `v0.2.0` (Linux + Windows, опционально macOS).
+- **Версия пакета:** `0.2.1` ([pyproject.toml](pyproject.toml), [__init__.py](src/code_reviewer/__init__.py)) — **MVP реализован и согласован с ТЗ (Python + JS/TS/TSX)**.
+- **Последний релизный тег на GitHub:** `v0.2.1` (Linux + Windows, опционально macOS).
 - **Ключевые коммиты на `main`:**
   - `81b2f6a` — упаковка в автономный бинарник PyInstaller, `install.sh`, `install.ps1`, GitHub Release workflow.
   - `4181a0d` — группа CLI-команд `keys` (`add`, `list`, `remove`, `clear`).

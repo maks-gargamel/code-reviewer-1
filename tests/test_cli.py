@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -24,6 +25,19 @@ def test_version_and_demo():
     assert "Демонстрация code-reviewer" in demo.output
     assert "Запросов к API: 0" in demo.output
     assert "SQL-инъекция" in demo.output
+
+
+def test_help_is_localized_to_russian():
+    res = runner.invoke(app, ["--help"])
+    assert res.exit_code == 0, res.output
+    normalized = re.sub(r"[│\s]+", " ", res.output)
+    assert "Опции" in normalized
+    assert "Команды" in normalized
+    assert "Показать справку и выйти." in normalized
+    assert "Установить автодополнение команд для текущей оболочки." in normalized
+    assert "Показать скрипт автодополнения для текущей оболочки" in normalized
+    assert "Show this message and exit." not in normalized
+    assert "Install completion for the current shell." not in normalized
 
 
 def test_init_status_and_map_commands(project: Path, monkeypatch):

@@ -56,6 +56,8 @@ def build_binary(
         "rich._unicode_data",
         "--collect-submodules",
         "pydantic",
+        "--collect-submodules",
+        "shellingham",
         "--collect-data",
         "certifi",
         "--collect-all",
