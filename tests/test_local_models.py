@@ -30,29 +30,35 @@ runner = CliRunner()
 def test_local_models_crud_and_switching(tmp_path: Path):
     store_path = project_local_models_path(tmp_path)
 
+    # Параметры определяются автоматически из тега после ':'
     added1, entry1, active1 = add_local_model(
         store_path,
         "qwen2.5-coder:7b",
-        "7b",
         comment="быстрая",
     )
     assert added1 is True
     assert entry1.parameters == "7B"
     assert active1 is True
 
+    # Если тег без размера параметров, поле остаётся пустым
+    added_latest, entry_latest, _ = add_local_model(store_path, "llama3:latest")
+    assert added_latest is True
+    assert entry_latest.parameters == ""
+
+    # Явное переопределение параметров
     added2, entry2, active2 = add_local_model(
         store_path,
         "qwen2.5-coder:14b",
-        "14b",
+        "14.8b",
         base_url="http://127.0.0.1:11434/v1/",
     )
     assert added2 is True
-    assert entry2.parameters == "14B"
+    assert entry2.parameters == "14.8B"
     assert entry2.base_url == "http://127.0.0.1:11434/v1"
     assert active2 is False
 
     # Переключение по номеру и по имени
-    switched = select_local_model(store_path, "2")
+    switched = select_local_model(store_path, "3")
     assert switched.name == "qwen2.5-coder:14b"
     assert resolve_active_local_model(tmp_path) == switched
 
@@ -62,7 +68,7 @@ def test_local_models_crud_and_switching(tmp_path: Path):
     # Удаление активной модели автоматически делает активной оставшуюся
     removed, new_active = remove_local_model(store_path, "1")
     assert removed.name == "qwen2.5-coder:7b"
-    assert new_active == "qwen2.5-coder:14b"
+    assert new_active == "llama3:latest"
 
     # Ошибочные цели
     with pytest.raises(UsageAppError, match="Некорректный номер"):
@@ -72,7 +78,7 @@ def test_local_models_crud_and_switching(tmp_path: Path):
 
     existed, count = clear_local_models(store_path)
     assert existed is True
-    assert count == 1
+    assert count == 2
     assert load_local_models(store_path).models == []
 
 
@@ -204,12 +210,13 @@ def test_list_ollama_installed_models():
 def test_cli_models_commands(project: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(project)
 
-    add1 = runner.invoke(app, ["models", "add", "qwen2.5-coder:7b", "7b", "-c", "быстрая"])
+    add1 = runner.invoke(app, ["models", "add", "qwen2.5-coder:7b", "-c", "быстрая"])
     assert add1.exit_code == 0, add1.output
     assert "qwen2.5-coder:7b" in add1.output
+    assert "(7B)" in add1.output
     assert "(активна)" in add1.output
 
-    add2 = runner.invoke(app, ["models", "add", "qwen2.5-coder:14b", "14b", "--use"])
+    add2 = runner.invoke(app, ["models", "add", "qwen2.5-coder:14b", "-p", "14.8b", "--use"])
     assert add2.exit_code == 0, add2.output
     assert "qwen2.5-coder:14b" in add2.output
     assert "(активна)" in add2.output
@@ -218,7 +225,7 @@ def test_cli_models_commands(project: Path, monkeypatch: pytest.MonkeyPatch):
     assert listed.exit_code == 0, listed.output
     data = json.loads(listed.output)
     assert data["active"] == "qwen2.5-coder:14b"
-    assert [m["parameters"] for m in data["models"]] == ["7B", "14B"]
+    assert [m["parameters"] for m in data["models"]] == ["7B", "14.8B"]
 
     used = runner.invoke(app, ["models", "use", "1"])
     assert used.exit_code == 0, used.output

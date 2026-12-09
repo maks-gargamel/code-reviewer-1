@@ -78,7 +78,7 @@ code-reviewer keys clear [--root DIR]
 ### `models` — локальные модели (Ollama) и fallback
 
 ```bash
-code-reviewer models add NAME PARAMS [-u|--url URL] [-c|--comment TEXT] [--use] [--project] [--root DIR]
+code-reviewer models add NAME [-p|--params PARAMS] [-u|--url URL] [-c|--comment TEXT] [--use] [--project] [--root DIR]
 code-reviewer models list [--json] [--project] [--root DIR]
 code-reviewer models use NAME_OR_INDEX [--project] [--root DIR]
 code-reviewer models remove NAME_OR_INDEX [--project] [--root DIR]

@@ -172,11 +172,16 @@ def run_checks(root: Path) -> list[Check]:
 
     if active_local is not None:
         url = active_local.base_url or config.llm.ollama_url
+        label = (
+            f"{active_local.name} ({active_local.parameters})"
+            if active_local.parameters
+            else active_local.name
+        )
         checks.append(
             Check(
                 "Локальная модель",
                 OK,
-                f"{active_local.name} ({active_local.parameters}) · {url}",
+                f"{label} · {url}",
             )
         )
     elif not config.is_local_llm() and not has_keys:
@@ -184,7 +189,7 @@ def run_checks(root: Path) -> list[Check]:
             Check(
                 "Локальная модель",
                 WARN,
-                "не добавлена (добавить: models add <имя> <параметры>)",
+                "не добавлена (добавить: models add <модель>)",
             )
         )
     else:

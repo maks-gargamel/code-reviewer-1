@@ -19,6 +19,7 @@ from ..core.errors import LLMError, UsageAppError
 from ..core.fs import atomic_write_text
 
 _PARAM_PATTERN = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*([bmkBMK])\s*$")
+_TAG_PARAM_PATTERN = re.compile(r"(?:^|[-_])(\d+(?:\.\d+)?)([bmkBMK])(?=$|[-_])")
 
 
 @dataclass(slots=True)
@@ -26,7 +27,7 @@ class LocalModel:
     """Описание зарегистрированной локальной модели."""
 
     name: str
-    parameters: str
+    parameters: str = ""
     base_url: str = ""
     comment: str = ""
 
@@ -56,10 +57,20 @@ def resolve_local_models_path(root: Path | None = None, *, project: bool = False
     return global_local_models_path()
 
 
+def _infer_parameters_from_name(name: str) -> str:
+    if ":" not in name:
+        return ""
+    tag = name.rsplit(":", 1)[1]
+    match = _TAG_PARAM_PATTERN.search(tag)
+    if not match:
+        return ""
+    return f"{match.group(1)}{match.group(2).upper()}"
+
+
 def _normalize_parameters(raw: str) -> str:
     cleaned = " ".join(raw.split())
     if not cleaned:
-        raise UsageAppError("Укажите размер/число параметров модели (например: 7B, 14B, 32B).")
+        return ""
     match = _PARAM_PATTERN.match(cleaned)
     if match:
         number = match.group(1).replace(",", ".")
@@ -92,7 +103,7 @@ def load_local_models(path: Path) -> LocalModelsStore:
             continue
         name = str(item.get("name", "") or "").strip()
         parameters = str(item.get("parameters", "") or "").strip()
-        if not name or not parameters:
+        if not name:
             continue
         models.append(
             LocalModel(
@@ -156,7 +167,7 @@ def _find_model_index(store: LocalModelsStore, target: str) -> int:
 def add_local_model(
     path: Path,
     name: str,
-    parameters: str,
+    parameters: str = "",
     *,
     base_url: str = "",
     comment: str = "",
@@ -169,7 +180,7 @@ def add_local_model(
     if any(ch.isspace() for ch in cleaned_name):
         raise UsageAppError("Имя модели не должно содержать пробелы (пример: qwen2.5-coder:7b).")
 
-    norm_params = _normalize_parameters(parameters)
+    norm_params = _normalize_parameters(parameters) or _infer_parameters_from_name(cleaned_name)
     clean_url = base_url.strip().rstrip("/")
     clean_comment = " ".join(comment.split())
 

@@ -294,7 +294,7 @@ def print_local_models(
         console.print("[yellow]Локальные модели не добавлены.[/yellow]")
         console.print(f"[dim]Реестр: {_s(store_path)}[/dim]")
         console.print(
-            "[dim]Добавить модель: code-reviewer models add qwen2.5-coder:7b 7B[/dim]"
+            "[dim]Добавить модель: code-reviewer models add qwen2.5-coder:7b[/dim]"
         )
         console.print()
         return
@@ -314,7 +314,7 @@ def print_local_models(
             str(index),
             marker,
             _s(item.name),
-            _s(item.parameters),
+            _s(item.parameters) or "—",
             _s(item.base_url or default_url),
             _s(item.comment) or "—",
         )

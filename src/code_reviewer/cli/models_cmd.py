@@ -43,6 +43,10 @@ def _maybe_gitignore(root: Path, path: Path) -> None:
             console.print(f"[dim]Git: {_s(note)}[/dim]")
 
 
+def _format_params_suffix(parameters: str) -> str:
+    return f" ({_s(parameters)})" if parameters else ""
+
+
 @models_app.command("add")
 @cli_command
 def models_add(
@@ -52,8 +56,12 @@ def models_add(
     ],
     parameters: Annotated[
         str,
-        typer.Argument(help="Размер / число параметров модели (например: 7B, 14B, 32B)."),
-    ],
+        typer.Option(
+            "-p",
+            "--params",
+            help="Размер / число параметров (необязательно; определяется из тега после ':').",
+        ),
+    ] = "",
     url: Annotated[
         str,
         typer.Option("-u", "--url", help="Свой OpenAI-совместимый URL Ollama (необязательно)."),
@@ -75,7 +83,7 @@ def models_add(
     ] = False,
     root_option: RootOption = None,
 ) -> None:
-    """Добавить локальную модель (имя и число параметров) для резервного режима Ollama."""
+    """Добавить локальную модель для резервного режима Ollama."""
     root = resolve_root(root_option)
     store_path = _target_store_path(root, project)
     added, entry, is_active = add_local_model(
@@ -92,8 +100,8 @@ def models_add(
     verb = "Добавлена" if added else "Обновлена"
     active_note = " [green](активна)[/green]" if is_active else ""
     console.print(
-        f"[green]{verb} локальная модель:[/green] {_s(entry.name)} "
-        f"({_s(entry.parameters)}){active_note}"
+        f"[green]{verb} локальная модель:[/green] {_s(entry.name)}"
+        f"{_format_params_suffix(entry.parameters)}{active_note}"
     )
     console.print(f"[dim]Реестр: {_s(store_path)}[/dim]")
 
@@ -152,8 +160,8 @@ def models_use(
     store_path = _target_store_path(root, project)
     selected = select_local_model(store_path, target)
     console.print(
-        f"[green]Активная локальная модель:[/green] {_s(selected.name)} "
-        f"({_s(selected.parameters)})"
+        f"[green]Активная локальная модель:[/green] {_s(selected.name)}"
+        f"{_format_params_suffix(selected.parameters)}"
     )
 
 
@@ -175,7 +183,8 @@ def models_remove(
     store_path = _target_store_path(root, project)
     removed, new_active = remove_local_model(store_path, target)
     console.print(
-        f"[green]Модель удалена:[/green] {_s(removed.name)} ({_s(removed.parameters)})"
+        f"[green]Модель удалена:[/green] {_s(removed.name)}"
+        f"{_format_params_suffix(removed.parameters)}"
     )
     if new_active:
         console.print(f"[dim]Текущая активная модель: {_s(new_active)}[/dim]")
@@ -228,6 +237,6 @@ def models_ollama(
     console.print()
     console.print(table)
     console.print(
-        "[dim]Добавить в code-reviewer: code-reviewer models add <модель> <параметры>[/dim]"
+        "[dim]Добавить в code-reviewer: code-reviewer models add <модель>[/dim]"
     )
     console.print()

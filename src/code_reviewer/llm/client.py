@@ -371,7 +371,7 @@ def client_from_config(
             "не задан ключ API: "
             + "; ".join(sources)
             + ".\nДобавьте ключ командой `code-reviewer keys add`, задайте переменную окружения "
-            "или добавьте локальную модель `code-reviewer models add <имя> <параметры>`. "
+            "или добавьте локальную модель `code-reviewer models add <модель>`. "
             "Посмотреть промпт без ключа: check --dry-run."
         )
 
