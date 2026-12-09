@@ -49,6 +49,8 @@ jobs:
   build-macos:
     continue-on-error: true
     runs-on: macos-latest
+    outputs:
+      built: ${{ steps.upload.outcome }}
 
     steps:
       - uses: actions/checkout@v4
@@ -65,30 +67,34 @@ jobs:
         run: uv run python scripts/build_binary.py --output-name code-reviewer-macos-arm64 --checksum
 
       - name: Upload artifact
+        id: upload
         uses: actions/upload-artifact@v4
         with:
           name: code-reviewer-macos-arm64
           path: dist/code-reviewer-macos-arm64*
 
   release:
-    needs: [build, build-macos]
-    if: ${{ !cancelled() && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download binaries
+      - name: Download Linux binary
         uses: actions/download-artifact@v4
         with:
+          name: code-reviewer-linux-x86_64
           path: release-assets
-          merge-multiple: true
+
+      - name: Download Windows binary
+        uses: actions/download-artifact@v4
+        with:
+          name: code-reviewer-windows-x86_64.exe
+          path: release-assets
 
       - name: Prepare release assets
         run: |
-          if [ ! -f release-assets/code-reviewer-macos-arm64 ]; then
-            echo "::warning::macOS artifact (code-reviewer-macos-arm64) was not built; publishing Linux and Windows binaries."
-          fi
           cp install.sh install.ps1 release-assets/
           (cd release-assets && cat *.sha256 > SHA256SUMS.txt)
           ls -la release-assets
@@ -104,3 +110,20 @@ jobs:
               --title "$GITHUB_REF_NAME" \
               --generate-notes
           fi
+
+  attach-macos:
+    needs: [release, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v') && needs.build-macos.outputs.built == 'success'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download macOS binary
+        uses: actions/download-artifact@v4
+        with:
+          name: code-reviewer-macos-arm64
+          path: macos-assets
+
+      - name: Upload macOS binary to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" macos-assets/* --clobber
